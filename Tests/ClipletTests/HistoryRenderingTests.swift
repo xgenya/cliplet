@@ -35,6 +35,26 @@ final class HistoryRenderingTests: XCTestCase {
         XCTAssertTrue(cachedPreview === preview, "A preview and a list thumbnail must not replace one another")
     }
 
+    func testThumbnailRejectsValidImageStoredUnderTheWrongHash() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Cliplet-thumbnail-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let original = fixtureImage()
+        let name = ClipboardItem.hash(parts: [original]) + ".payload"
+        let url = directory.appendingPathComponent(name)
+        try largeImage().write(to: url)
+        var item = fixtureItem(image: original)
+        item.imageData = nil
+        item.payloadReferences = ["image": name]
+        item.payloadDirectory = directory
+        let cache = ClipboardImageCache()
+        let altered = await cache.image(for: item, pixels: 44)
+        XCTAssertNil(altered)
+        try original.write(to: url)
+        let restored = await cache.image(for: item, pixels: 44)
+        XCTAssertNotNil(restored)
+    }
+
     func testMissingAndInvalidImagePayloadsAreSafe() async {
         let cache = ClipboardImageCache()
         var item = fixtureItem(image: Data([0, 1, 2]))

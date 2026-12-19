@@ -135,6 +135,12 @@
 
 "Cliplet" = "Cliplet";
 "Unlimited Entries" = "Unlimited Entries";
+"Apply" = "Apply";
+"Apply History Limit?" = "Apply History Limit?";
+"Delete and Apply" = "Delete and Apply";
+"This will permanently delete one unpinned entry." = "This will permanently delete one unpinned entry.";
+"This will permanently delete %d unpinned entries." = "This will permanently delete %d unpinned entries.";
+"Future" = "Future";
 "Keep every entry without a count limit." = "Keep every entry without a count limit.";
 "entries" = "entries";
 "Click the shortcut, then press a key combination." = "Click the shortcut, then press a key combination.";

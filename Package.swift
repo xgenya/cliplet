@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "Cliplet",
     defaultLocalization: "en",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v26)],
     products: [
         .executable(name: "Cliplet", targets: ["Cliplet"])
     ],

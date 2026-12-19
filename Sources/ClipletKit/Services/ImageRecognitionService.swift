@@ -19,18 +19,30 @@ extension ImageRecognizing {
 /// Vision work is serialized off the main actor; capture and history insertion do
 /// not wait for recognition. Cancellation is checked before expensive queued work.
 actor ImageRecognitionService: ImageRecognizing {
+    static func textRequest() -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        // Fast recognition omits Chinese. Accurate mode can read both languages in one pass.
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.usesLanguageCorrection = true
+        return request
+    }
+
+    static func recognizedText(lines: [String], codes: [String]) -> String? {
+        // Repeated lines are significant in copied text. Only deduplicate barcode payloads.
+        var seen = Set(lines)
+        let values = lines + codes.filter { seen.insert($0).inserted }
+        return values.isEmpty ? nil : values.joined(separator: "\n")
+    }
+
     func recognize(_ data: Data) async throws -> String? {
         try Task.checkCancellation()
-        let textRequest = VNRecognizeTextRequest()
-        textRequest.recognitionLevel = .fast
-        textRequest.usesLanguageCorrection = true
+        let textRequest = Self.textRequest()
         let barcodeRequest = VNDetectBarcodesRequest()
         try VNImageRequestHandler(data: data).perform([textRequest, barcodeRequest])
         try Task.checkCancellation()
-        var values = (textRequest.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-        values.append(contentsOf: (barcodeRequest.results ?? []).compactMap(\.payloadStringValue))
-        var seen = Set<String>()
-        let unique = values.filter { seen.insert($0).inserted }
-        return unique.isEmpty ? nil : unique.joined(separator: "\n")
+        return Self.recognizedText(
+            lines: (textRequest.results ?? []).compactMap { $0.topCandidates(1).first?.string },
+            codes: (barcodeRequest.results ?? []).compactMap(\.payloadStringValue))
     }
 }

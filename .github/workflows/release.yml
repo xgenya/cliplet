@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    runs-on: macos-15
+    runs-on: macos-26
     environment: release
     timeout-minutes: 45
     env:

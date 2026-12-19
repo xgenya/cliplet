@@ -6,8 +6,7 @@ final class OverlayPanel: NSPanel {
     nonisolated static let cornerRadius: CGFloat = 28
     /// Room for entrance offsets and spring overshoot inside the window bounds.
     nonisolated static let animationInset: CGFloat = 56
-    private weak var glassView: NSView?
-    private weak var tintView: PanelTintView?
+    private weak var glassView: NSGlassEffectView?
     private var entranceAnimator: PanelEntranceAnimator?
     var onResignKey: (() -> Void)?
     override var canBecomeKey: Bool { true }
@@ -55,7 +54,7 @@ final class OverlayPanel: NSPanel {
     func setGlass(legibility: Double, unrestricted: Bool) {
         let look = PanelGlass.look(legibility: legibility, unrestricted: unrestricted)
         let tint = look.tint
-        if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
+        if let glass = glassView {
             glass.style = look.clear ? .clear : .regular
             // Resolve against the panel's appearance; the glass would otherwise
             // capture the light variant and turn a dark panel white.
@@ -65,7 +64,6 @@ final class OverlayPanel: NSPanel {
             }
             glass.tintColor = tint > 0 ? color : nil
         }
-        tintView?.opacity = CGFloat(tint)
     }
 
     func installContent<Content: View>(_ root: Content) {
@@ -83,36 +81,10 @@ final class OverlayPanel: NSPanel {
         surface.wantsLayer = true
         surface.layer?.cornerRadius = Self.cornerRadius
         surface.layer?.masksToBounds = true
-        let material: NSView
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            glass.cornerRadius = Self.cornerRadius
-            glass.contentView = hosting
-            material = glass
-        } else {
-            let legacy = NSVisualEffectView()
-            legacy.material = .hudWindow
-            legacy.blendingMode = .behindWindow
-            legacy.state = .active
-            let content = NSView()
-            let tint = PanelTintView()
-            for view in [tint, hosting] {
-                view.frame = content.bounds
-                view.autoresizingMask = [.width, .height]
-                content.addSubview(view)
-            }
-            tintView = tint
-            content.translatesAutoresizingMaskIntoConstraints = false
-            legacy.addSubview(content)
-            NSLayoutConstraint.activate([
-                content.leadingAnchor.constraint(equalTo: legacy.leadingAnchor),
-                content.trailingAnchor.constraint(equalTo: legacy.trailingAnchor),
-                content.topAnchor.constraint(equalTo: legacy.topAnchor),
-                content.bottomAnchor.constraint(equalTo: legacy.bottomAnchor),
-            ])
-            material = legacy
-        }
+        let material = NSGlassEffectView()
+        material.style = .regular
+        material.cornerRadius = Self.cornerRadius
+        material.contentView = hosting
         material.frame = surface.bounds
         material.autoresizingMask = [.width, .height]
         surface.addSubview(material)
@@ -136,31 +108,7 @@ enum PanelGlass {
     @MainActor static func look(legibility: Double, unrestricted: Bool) -> Look {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency { return Look(clear: false, tint: 0.5) }
         guard unrestricted else { return Look(clear: false, tint: legibility * 0.5) }
-        if #available(macOS 26.0, *), legibility < 0.5 { return Look(clear: true, tint: legibility * 0.6) }
+        if legibility < 0.5 { return Look(clear: true, tint: legibility * 0.6) }
         return Look(clear: false, tint: max(legibility - 0.5, 0) * 2)
     }
-}
-
-private final class PanelTintView: NSView {
-    var opacity: CGFloat = 0 { didSet { needsDisplay = true } }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(opacity).cgColor
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

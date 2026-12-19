@@ -76,31 +76,25 @@ final class PasteService {
 
     private func writeAndGetChangeCount(_ item: ClipboardItem, plainText: Bool) -> Int? {
         cancelPendingPaste()
-        // Read all required payloads before altering the user's clipboard.
-        let usePlainText = plainText && item.kind != .image && item.kind != .file && item.text != nil
-        let imageData: Data?
-        let rtfData: Data?
-        let htmlData: Data?
-        do {
-            imageData = usePlainText ? nil : try item.payloadData(for: "image")
-            rtfData = usePlainText ? nil : try item.payloadData(for: "rtf")
-            htmlData = usePlainText ? nil : try item.payloadData(for: "html")
-        } catch { return nil }
+        // Prepare and validate the entire representation before replacing the clipboard.
         let success: Bool
-        switch item.kind {
-        case .image:
-            guard let image = imageData.flatMap(NSImage.init(data:)) else { return nil }
-            pasteboard.clear()
-            success = pasteboard.writeImage(image)
-        case .file:
-            guard !item.fileURLs.isEmpty else { return nil }
-            pasteboard.clear()
-            success = pasteboard.writeFiles(item.fileURLs)
-        default:
-            guard let text = item.text else { return nil }
-            pasteboard.clear()
-            success = pasteboard.writeText(text, rtf: rtfData, html: htmlData)
-        }
+        do {
+            switch item.kind {
+            case .image:
+                guard let data = try item.payloadData(for: "image"),
+                    let tiff = ClipboardImage.decode(data)?.tiffRepresentation, !tiff.isEmpty
+                else { return nil }
+                success = pasteboard.writeImage(tiff: tiff)
+            case .file:
+                guard !item.fileURLs.isEmpty else { return nil }
+                success = pasteboard.writeFiles(item.fileURLs)
+            default:
+                guard let text = item.text else { return nil }
+                success = try pasteboard.writeText(
+                    text, rtf: plainText ? nil : item.payloadData(for: "rtf"),
+                    html: plainText ? nil : item.payloadData(for: "html"), url: plainText ? nil : item.urlString)
+            }
+        } catch { return nil }
         // Pin the version before any permission checks or focus changes.
         let changeCount = pasteboard.changeCount
         monitor?.ignoreChange(changeCount)

@@ -22,7 +22,15 @@ final class ClipboardStore: ObservableObject {
         self.settings = settings
         self.repository = repository
         self.now = now
-        do { items = try repository.load() } catch { report(error) }
+        do {
+            items = try repository.load().map { item in
+                // Use the same web address for opening, filtering and duplicate detection.
+                guard item.kind != .link, item.linkURL != nil else { return item }
+                var item = item
+                item.kind = .link
+                return item
+            }
+        } catch { report(error) }
         applyRetentionPolicy()
         settingsSubscription = settings.$retentionDays.combineLatest(settings.$maximumItems)
             .dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in

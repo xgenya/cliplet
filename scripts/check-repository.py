@@ -11,7 +11,7 @@ version = (root / "VERSION").read_text().strip()
 assert re.fullmatch(r"\d+\.\d+\.\d+", version), "VERSION must be MAJOR.MINOR.PATCH"
 with (root / "Resources/Info.plist").open("rb") as stream:
     plist = plistlib.load(stream)
-assert plist["LSMinimumSystemVersion"] == "14.0"
+assert plist["LSMinimumSystemVersion"] == "26.0"
 assert plist["CFBundleIdentifier"] == "com.clipboardnative.macos"
 for fixture in (root / "Tests/ClipletTests/Fixtures").glob("*.json"):
     json.loads(fixture.read_text())

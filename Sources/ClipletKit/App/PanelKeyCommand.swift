@@ -11,21 +11,24 @@ enum PanelKeyCommand: Equatable {
         if (responder as? NSTextInputClient)?.hasMarkedText() == true { return .passThrough }
 
         let code = Int(event.keyCode)
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift, .function])
         let key = event.charactersIgnoringModifiers?.lowercased()
-        let isReturn = code == kVK_Return || code == kVK_ANSI_KeypadEnter
-        let isDelete = flags.contains(.control) && key == "x"
+        let isReturn = (code == kVK_Return || code == kVK_ANSI_KeypadEnter) && (flags.isEmpty || flags == .command)
+        let isDelete = flags == .control && key == "x"
         // A held shortcut can outlive the actions menu and target the next selection.
         if event.isARepeat && (isDelete || isReturn) { return .ignore }
-        if code == kVK_Escape { return .dismiss }
-        if flags.contains(.command), key == "k" { return .actions }
+        if code == kVK_Escape, flags.isEmpty { return .dismiss }
+        if flags == .command, key == "k" { return .actions }
         if showingActions { return .passThrough }
 
-        if code == kVK_DownArrow { return .move(1) }
-        if code == kVK_UpArrow { return .move(-1) }
-        if isReturn { return flags.contains(.command) ? .copy : .paste }
+        // AppKit marks the arrow keys as function keys even without Fn held.
+        if flags.isEmpty || flags == .function {
+            if code == kVK_DownArrow { return .move(1) }
+            if code == kVK_UpArrow { return .move(-1) }
+        }
+        if isReturn { return flags == .command ? .copy : .paste }
         if isDelete { return .delete }
-        if flags.contains(.command) {
+        if flags == .command {
             switch key {
             case ".": return .pin
             case "o": return .open
@@ -35,7 +38,7 @@ enum PanelKeyCommand: Equatable {
             default: return .passThrough
             }
         }
-        if flags.isDisjoint(with: [.control, .function]), let scalar = event.characters?.unicodeScalars.first,
+        if flags.isDisjoint(with: [.command, .control, .function]), let scalar = event.characters?.unicodeScalars.first,
             !CharacterSet.controlCharacters.contains(scalar)
         {
             return .focusSearch

@@ -8,7 +8,9 @@ extension ClipboardItem {
         guard HistoryRepository.isPayloadName(name), let payloadDirectory else {
             throw HistoryStorageError.invalidPayload
         }
-        return try Data(contentsOf: payloadDirectory.appendingPathComponent(name))
+        let data = try Data(contentsOf: payloadDirectory.appendingPathComponent(name))
+        guard HistoryRepository.payloadName(for: data) == name else { throw HistoryStorageError.corruptPayload }
+        return data
     }
 
     var resolvedImageData: Data? { try? payloadData(for: "image") }

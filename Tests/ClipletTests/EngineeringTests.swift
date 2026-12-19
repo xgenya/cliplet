@@ -68,7 +68,7 @@ final class EngineeringTests: XCTestCase {
         XCTAssertNotEqual(AppEnvironment.development.dataDirectoryName, AppEnvironment.production.dataDirectoryName)
         XCTAssertEqual(AppEnvironment.production.bundleIdentifier, "com.clipboardnative.macos")
         XCTAssertEqual(AppEnvironment.production.dataDirectoryName, "Cliplet")
-        XCTAssertEqual(AppEnvironment.production.legacyDataDirectoryName, "ClipboardNative")
+        XCTAssertEqual(AppEnvironment.development.dataDirectoryName, "Cliplet-Development")
         #if DEBUG
             XCTAssertEqual(AppEnvironment.current, .development)
         #else
@@ -76,33 +76,20 @@ final class EngineeringTests: XCTestCase {
         #endif
     }
 
-    func testFrozenHistoricalDocumentsRemainReadable() throws {
-        for version in ["v0", "v1"] {
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Cliplet-fixture-\(UUID())")
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: directory) }
-            let fixture = try XCTUnwrap(
-                Bundle.module.url(forResource: "history-\(version)", withExtension: "json", subdirectory: "Fixtures"))
-            try FileManager.default.copyItem(at: fixture, to: directory.appendingPathComponent("history.json"))
-            if version == "v1" {
-                let payloads = directory.appendingPathComponent("Payloads")
-                try FileManager.default.createDirectory(at: payloads, withIntermediateDirectories: true)
-                try Data().write(to: payloads.appendingPathComponent(ClipboardItem.hash(parts: [Data()]) + ".payload"))
-            }
-            let item = try XCTUnwrap(HistoryRepository(directory: directory).load().first)
-            XCTAssertTrue(item.isPinned)
-            if version == "v0" {
-                XCTAssertEqual(item.id.uuidString, "11111111-1111-4111-8111-111111111111")
-                XCTAssertEqual(item.text, "Synthetic historical fixture")
-                XCTAssertNil(item.customName)
-                XCTAssertEqual(try item.payloadData(for: "rtf"), Data("{\\rtf1 test}".utf8))
-                XCTAssertEqual(try item.payloadData(for: "html"), Data("<b>test</b>".utf8))
-            } else {
-                XCTAssertEqual(item.customName, "Historical image")
-                XCTAssertEqual(try item.payloadData(for: "image"), Data())
-                XCTAssertNil(item.sourceBundleIdentifier)
-            }
-        }
+    func testCurrentHistoryFixtureAndItsAttachmentRemainReadable() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Cliplet-fixture-\(UUID())")
+        let payloads = directory.appendingPathComponent("Payloads")
+        try FileManager.default.createDirectory(at: payloads, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try XCTUnwrap(
+            Bundle.module.url(forResource: "history-v1", withExtension: "json", subdirectory: "Fixtures"))
+        try FileManager.default.copyItem(at: fixture, to: directory.appendingPathComponent("history.json"))
+        try Data().write(to: payloads.appendingPathComponent(HistoryRepository.payloadName(for: Data())))
+        let item = try XCTUnwrap(HistoryRepository(directory: directory).load().first)
+        XCTAssertTrue(item.isPinned)
+        XCTAssertEqual(item.customName, "Historical image")
+        XCTAssertEqual(try item.payloadData(for: "image"), Data())
+        XCTAssertNil(item.sourceBundleIdentifier)
     }
 
     func testProcessInterruptionBeforeAndAfterMetadataCommit() throws {

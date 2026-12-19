@@ -235,7 +235,7 @@ struct MainView: View {
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
                                 .padding(24)
                         }
-                        .scrollEdgeEffectSoftIfAvailable()
+                        .scrollEdgeEffectStyle(.soft, for: .all)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -483,12 +483,6 @@ private struct ColorPreview: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine).accessibilityLabel(L10n.format("Color %@", value.uppercased()))
-    }
-}
-
-private extension View {
-    @ViewBuilder func scrollEdgeEffectSoftIfAvailable() -> some View {
-        if #available(macOS 26.0, *) { scrollEdgeEffectStyle(.soft, for: .all) } else { self }
     }
 }
 

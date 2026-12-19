@@ -1,7 +1,7 @@
 import Foundation
 
 enum HistorySection: String, CaseIterable {
-    case pinned = "Pinned", today = "Today", yesterday = "Yesterday", earlier = "Earlier"
+    case pinned = "Pinned", future = "Future", today = "Today", yesterday = "Yesterday", earlier = "Earlier"
 }
 
 enum HistoryListRow: Identifiable {
@@ -29,9 +29,12 @@ enum HistoryListRow: Identifiable {
             let section: HistorySection
             if item.isPinned {
                 section = .pinned
-            } else if item.createdAt >= today && item.createdAt < tomorrow {
+            } else if item.createdAt >= tomorrow {
+                // A clock correction can leave records ahead of today in the sorted history.
+                section = .future
+            } else if item.createdAt >= today {
                 section = .today
-            } else if item.createdAt >= yesterday && item.createdAt < today {
+            } else if item.createdAt >= yesterday {
                 section = .yesterday
             } else {
                 section = .earlier

@@ -49,14 +49,14 @@ struct SettingsView: View {
             .listStyle(.sidebar)
             .navigationTitle(L10n.tr("Settings"))
             .toolbar(removing: .sidebarToggle)
-            .settingsScrollEdgeIfAvailable()
+            .scrollEdgeEffectStyle(.soft, for: .all)
             // Match the reference's 180-point Xcode category column.
             .navigationSplitViewColumnWidth(min: 180, ideal: 180, max: 180)
         } detail: {
             detail(for: activeTab)
                 .id(settings.language)
                 .navigationTitle(activeTab.title)
-                .settingsToolbarTitleIfAvailable()
+                .toolbar(removing: .title)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .navigationTitle(L10n.tr("Settings"))
@@ -67,8 +67,6 @@ struct SettingsView: View {
         .frame(minWidth: 760, minHeight: 520)
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                // A native navigation group supplies one shared glass capsule on
-                // macOS 26, and the system segmented appearance on macOS 14–15.
                 ControlGroup {
                     Button(action: goBack) {
                         Label(L10n.tr("Back"), systemImage: "chevron.left")
@@ -86,14 +84,12 @@ struct SettingsView: View {
                 .controlGroupStyle(.navigation)
                 .labelStyle(.iconOnly)
             }
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .navigation) {
-                    Text(activeTab.title)
-                        .font(.system(size: 16, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                }
-                .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .navigation) {
+                Text(activeTab.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
             }
+            .sharedBackgroundVisibility(.hidden)
         }
         .environment(\.locale, L10n.locale)
         .onChange(of: selectedTab) { _, newValue in record(newValue) }
@@ -393,7 +389,7 @@ private struct PanelGlassPreview: View {
         .blur(radius: poseBlur)
         .background(Color(nsColor: .windowBackgroundColor).opacity(look.tint))
         .clipShape(shape)
-        .panelPreviewGlass(clear: look.clear, in: shape)
+        .background { Color.clear.glassEffect(look.clear ? .clear : .regular, in: shape) }
         .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
     }
 
@@ -403,16 +399,6 @@ private struct PanelGlassPreview: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
         } else {
             LinearGradient(colors: [.orange, .pink, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
-    }
-}
-
-private extension View {
-    @ViewBuilder func panelPreviewGlass(clear: Bool, in shape: some Shape) -> some View {
-        if #available(macOS 26.0, *) {
-            background { Color.clear.glassEffect(clear ? .clear : .regular, in: shape) }
-        } else {
-            background(.regularMaterial, in: shape)
         }
     }
 }
@@ -506,12 +492,49 @@ private struct ClipboardSettingsPane: View {
     }
 }
 
+/// Changing the count in AppSettings immediately prunes history. Keep the switch and
+/// field local until the user applies the final value and approves any removals.
+struct HistoryLimitDraft {
+    var isUnlimited: Bool
+    var text: String
+
+    init(maximum: Int) {
+        isUnlimited = maximum == 0
+        text = isUnlimited ? "" : String(maximum)
+    }
+
+    var value: Int? {
+        if isUnlimited { return 0 }
+        guard let limit = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)), limit > 0 else { return nil }
+        return limit
+    }
+
+    @MainActor
+    func apply(to settings: AppSettings, items: [ClipboardItem], confirmedRemovals: Int = 0) -> Int {
+        guard let limit = value, limit != settings.maximumItems else { return 0 }
+        if limit > 0, items.count > limit {
+            let retained = HistoryPolicy.retained(items, days: settings.retentionDays, maximum: limit, now: Date())
+            let removals = items.count - retained.count
+            if removals > confirmedRemovals { return removals }
+        }
+        settings.maximumItems = limit
+        return 0
+    }
+}
+
 private struct HistorySettingsPane: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var store: ClipboardStore
     @State private var confirmClear = false
-    @State private var maximumItemsDraft = "10000"
-    @FocusState private var maximumItemsFieldFocused: Bool
+    @State private var limit: HistoryLimitDraft
+    @State private var confirmLimit = false
+    @State private var removalCount = 0
+
+    init(settings: AppSettings, store: ClipboardStore) {
+        self.settings = settings
+        self.store = store
+        _limit = State(initialValue: HistoryLimitDraft(maximum: settings.maximumItems))
+    }
 
     var body: some View {
         Form {
@@ -521,7 +544,7 @@ private struct HistorySettingsPane: View {
                     Text(L10n.tr("3 Months")).tag(90); Text(L10n.tr("1 Year")).tag(365)
                 }
                 .pickerStyle(.menu)
-                Toggle(isOn: unlimitedEntries) {
+                Toggle(isOn: $limit.isUnlimited) {
                     settingLabel(
                         L10n.tr("Unlimited Entries"),
                         description: L10n.tr("Keep every entry without a count limit.")
@@ -530,20 +553,27 @@ private struct HistorySettingsPane: View {
                 .toggleStyle(.switch)
                 LabeledContent(L10n.tr("Maximum Entries")) {
                     HStack(spacing: 8) {
-                        TextField("", text: $maximumItemsDraft, prompt: Text("10000"))
+                        TextField("", text: $limit.text, prompt: Text("10000"))
                             .labelsHidden()
                             .textFieldStyle(.roundedBorder)
                             .multilineTextAlignment(.trailing)
                             .monospacedDigit()
                             .frame(width: 110)
-                            .focused($maximumItemsFieldFocused)
-                            .onSubmit(commitMaximumItems)
+                            .onSubmit { applyLimit() }
                             .accessibilityLabel(L10n.tr("Maximum Entries"))
                         Text(L10n.tr("entries"))
                             .foregroundStyle(.secondary)
                     }
                 }
-                .disabled(settings.maximumItems == 0)
+                .disabled(limit.isUnlimited)
+                if limit.value != settings.maximumItems {
+                    HStack {
+                        Spacer()
+                        Button(L10n.tr("Cancel")) { limit = HistoryLimitDraft(maximum: settings.maximumItems) }
+                        Button(L10n.tr("Apply")) { applyLimit() }
+                            .disabled(limit.value == nil)
+                    }
+                }
             }
 
             Section(L10n.tr("Storage")) {
@@ -557,13 +587,18 @@ private struct HistorySettingsPane: View {
             }
         }
         .settingsFormStyle()
-        .onAppear {
-            if settings.maximumItems > 0 {
-                maximumItemsDraft = String(settings.maximumItems)
+        .alert(L10n.tr("Apply History Limit?"), isPresented: $confirmLimit) {
+            Button(L10n.tr("Delete and Apply"), role: .destructive) {
+                // Close this alert first. New copies can increase the number of removals.
+                let approved = removalCount
+                DispatchQueue.main.async { applyLimit(confirmedRemovals: approved) }
             }
-        }
-        .onChange(of: maximumItemsFieldFocused) { _, isFocused in
-            if !isFocused { commitMaximumItems() }
+            Button(L10n.tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(
+                removalCount == 1
+                    ? L10n.tr("This will permanently delete one unpinned entry.")
+                    : L10n.format("This will permanently delete %d unpinned entries.", removalCount))
         }
         .confirmationDialog(L10n.tr("Clear Clipboard History?"), isPresented: $confirmClear) {
             Button(L10n.tr("Clear Unpinned History"), role: .destructive) { store.clearUnpinned() }
@@ -571,36 +606,9 @@ private struct HistorySettingsPane: View {
         }
     }
 
-    private var unlimitedEntries: Binding<Bool> {
-        Binding(
-            get: { settings.maximumItems == 0 },
-            set: { isUnlimited in
-                if isUnlimited {
-                    if settings.maximumItems > 0 {
-                        maximumItemsDraft = String(settings.maximumItems)
-                    }
-                    settings.maximumItems = 0
-                } else {
-                    settings.maximumItems = parsedMaximumItems ?? 10_000
-                    maximumItemsDraft = String(settings.maximumItems)
-                }
-            }
-        )
-    }
-
-    private var parsedMaximumItems: Int? {
-        guard let value = Int(maximumItemsDraft), value > 0 else { return nil }
-        return value
-    }
-
-    private func commitMaximumItems() {
-        guard settings.maximumItems != 0 else { return }
-        guard let value = parsedMaximumItems else {
-            maximumItemsDraft = String(settings.maximumItems)
-            return
-        }
-        settings.maximumItems = value
-        maximumItemsDraft = String(value)
+    private func applyLimit(confirmedRemovals: Int = 0) {
+        removalCount = limit.apply(to: settings, items: store.items, confirmedRemovals: confirmedRemovals)
+        confirmLimit = removalCount > 0
     }
 }
 
@@ -743,10 +751,6 @@ private func settingLabel(_ title: String, description: String) -> some View {
 }
 
 private extension View {
-    @ViewBuilder func settingsToolbarTitleIfAvailable() -> some View {
-        if #available(macOS 26.0, *) { toolbar(removing: .title) } else { self }
-    }
-
     func settingsFormStyle() -> some View {
         formStyle(.grouped)
             .scrollContentBackground(.hidden)
@@ -754,10 +758,6 @@ private extension View {
             // the reference's 40-point margins, with no extra top inset.
             .contentMargins(.horizontal, 20, for: .scrollContent)
             .contentMargins(.top, 0, for: .scrollContent)
-            .settingsScrollEdgeIfAvailable()
-    }
-
-    @ViewBuilder func settingsScrollEdgeIfAvailable() -> some View {
-        if #available(macOS 26.0, *) { scrollEdgeEffectStyle(.soft, for: .all) } else { self }
+            .scrollEdgeEffectStyle(.soft, for: .all)
     }
 }

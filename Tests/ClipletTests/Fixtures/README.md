@@ -1,4 +1,3 @@
-These synthetic, frozen documents represent previously supported wire formats.
-Do not regenerate them with the current model's encoder. Add a new fixture when
-introducing a schema version; retain earlier fixtures unchanged. The v1 attachment
-is the SHA-256 reference for empty bytes and tests storage compatibility, not image decoding.
+`history-v1.json` is a fixed example of the current history format.
+The test supplies an empty attachment matching the recorded SHA-256 digest.
+This exercises metadata decoding and on-demand attachment validation.

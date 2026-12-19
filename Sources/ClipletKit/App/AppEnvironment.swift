@@ -21,10 +21,6 @@ enum AppEnvironment: Sendable {
         self == .development ? "Cliplet-Development" : "Cliplet"
     }
 
-    var legacyDataDirectoryName: String {
-        self == .development ? "ClipboardNative-Development" : "ClipboardNative"
-    }
-
     var defaults: UserDefaults {
         // The application's own domain is already the standard store. Foundation
         // can reject an explicit suite with the current bundle identifier.

@@ -135,6 +135,12 @@
 
 "Cliplet" = "拾片";
 "Unlimited Entries" = "不限制条数";
+"Apply" = "应用";
+"Apply History Limit?" = "应用历史记录条数上限？";
+"Delete and Apply" = "删除并应用";
+"This will permanently delete one unpinned entry." = "将永久删除 1 条未置顶的记录。";
+"This will permanently delete %d unpinned entries." = "将永久删除 %d 条未置顶的记录。";
+"Future" = "未来";
 "Keep every entry without a count limit." = "不按条数限制保留剪贴板记录。";
 "entries" = "条";
 "Click the shortcut, then press a key combination." = "点按快捷键，然后按下新的按键组合。";

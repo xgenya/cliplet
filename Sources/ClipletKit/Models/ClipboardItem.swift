@@ -25,7 +25,8 @@ struct ClipboardItem: Codable, Identifiable, Hashable, Sendable {
     var contentHash: String
     var customName: String?
     var payloadReferences: [String: String]? = nil
-    // Nil is an older or newly captured image whose recognition has not finished.
+    var urlString: String? = nil
+    // Nil means image recognition is pending.
     var recognitionCompleted: Bool? = nil
     // Runtime location is injected by the repository, never trusted from JSON.
     var payloadDirectory: URL? = nil
@@ -33,17 +34,17 @@ struct ClipboardItem: Codable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, createdAt, lastUsedAt, kind, text, rtfData, htmlData, imageData, fileURLs
         case sourceBundleIdentifier, sourceApplicationName, isPinned, useCount, contentHash, customName
-        case payloadReferences, recognitionCompleted
+        case payloadReferences, recognitionCompleted, urlString
     }
 
     var linkURL: URL? {
-        // Older entries with an email address in the query were classified as email.
-        guard kind == .link || kind == .email else { return nil }
-        return text?.normalizedForClipboard.webURL
+        guard kind != .image, kind != .file else { return nil }
+        return urlString?.normalizedForClipboard.webURL ?? text?.normalizedForClipboard.webURL
     }
 
     var searchableText: String {
-        ([customName, text, sourceApplicationName] + fileURLs.map(\.path)).compactMap { $0 }.joined(separator: " ")
+        ([customName, text, urlString, sourceApplicationName] + fileURLs.map(\.path)).compactMap { $0 }.joined(
+            separator: " ")
     }
 
     static func hash(parts: [Data]) -> String {
@@ -67,7 +68,7 @@ extension String {
         return .text
     }
 
-    fileprivate var webURL: URL? {
+    var webURL: URL? {
         guard prefix(4).lowercased() == "http", let url = URL(string: self),
             let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
             let host = url.host, !host.isEmpty

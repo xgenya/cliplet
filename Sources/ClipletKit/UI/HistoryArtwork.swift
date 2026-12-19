@@ -19,17 +19,8 @@ actor ClipboardImageCache {
         if let image = images.object(forKey: key) { return image }
         return autoreleasepool {
             let options = [kCGImageSourceShouldCache: false] as CFDictionary
-            let source: CGImageSource?
-            if let data = item.imageData {
-                source = CGImageSourceCreateWithData(data as CFData, options)
-            } else if let name = item.payloadReferences?["image"], HistoryRepository.isPayloadName(name),
-                let directory = item.payloadDirectory
-            {
-                source = CGImageSourceCreateWithURL(directory.appendingPathComponent(name) as CFURL, options)
-            } else {
-                return nil
-            }
-            guard !Task.isCancelled, let source,
+            guard let data = item.resolvedImageData, !Task.isCancelled,
+                let source = CGImageSourceCreateWithData(data as CFData, options),
                 let image = CGImageSourceCreateThumbnailAtIndex(
                     source, 0,
                     [

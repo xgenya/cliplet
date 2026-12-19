@@ -6,12 +6,16 @@
 
 - Isolated development identity, settings and history directory.
 - Strict concurrency checks, formatting checks and MIT license.
-- Frozen historical fixtures, interruption recovery tests and performance measurements.
-- Clean packaging and launch checks on macOS 15 and 26, with an optional self-hosted check on macOS 14.
+- A versioned history fixture, interruption recovery tests and performance measurements.
+- Clean packaging and launch checks on macOS 26.
 - Manual signed-release workflow with notarization, checksums and symbol archives.
 
 ### Changed
 
+- Cliplet requires macOS 26 or later and reads only version 1 history from its current data directory.
+  Older directories and unversioned files are left untouched.
+- Entry limits take effect on Apply. Cliplet asks for confirmation before a limit removes existing entries.
+- Image recognition uses accurate mode for simplified Chinese and English and preserves repeated lines.
 - History saves are serialized and flushed before normal termination.
 - History metadata is versioned; images and rich text are stored as separate payloads.
 - Background recognition loads queued images one at a time. Retention runs independently of capture.
@@ -31,9 +35,12 @@
 - Automatic paste cancels if the clipboard changes or the target loses focus before the keystroke.
 - Holding Control-X no longer deletes multiple entries. Deleting an entry selects a nearby result.
 - The panel leaves candidate selection to the input method, and the pause menu tracks changes in Settings.
-- Migration and repeat copies repair damaged attachments when the original data is available.
+- Cliplet verifies attachments when reading them and can repair damaged copies on recapture.
 - A missing attachment no longer blocks later saves. Cleanup failures are retried separately from saving.
-- An inaccessible current history no longer redirects new entries to the legacy directory.
+- Duplicate history IDs block writes. Link destinations participate in deduplication and survive copy and paste.
+- Clipboard reads recheck privacy markers and retry a delayed representation once.
+- The panel ignores extra modifiers on Control-X and keeps keyboard selection aligned with the visible list.
+- Invalid image data no longer replaces the clipboard, and multiple HTML items keep all their text.
 - App exclusions accept Windows line endings. Web links with email parameters and short RGBA colors are recognized.
 - Cliplet captures RTF, HTML and URLs without a plain-text copy and falls back to TIFF for invalid PNG data.
 - Prefer Plain Text no longer pastes recognized text in place of an image.

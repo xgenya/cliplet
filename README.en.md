@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/xgenya/cliplet/actions/workflows/ci.yml"><img src="https://github.com/xgenya/cliplet/actions/workflows/ci.yml/badge.svg" alt="macOS CI"></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B-111111?logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/macOS-26%2B-111111?logo=apple" alt="macOS 26+">
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-111111?logo=apple" alt="Apple Silicon">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-00897B" alt="MIT License"></a>
 </p>
@@ -47,7 +47,7 @@ Cliplet is an independent project and is not affiliated with Raycast. The inspir
 - **Keyboard controls**: Open history with a global shortcut, navigate with arrow keys, and access more actions through the action panel.
 - **Image recognition**: Recognize text and QR codes locally with Apple Vision, then search or copy the results.
 - **Recording controls**: Pause recording, exclude apps, configure retention and entry limits, and launch at login.
-- **Native interface**: Chinese and English localization, light and dark appearances, Liquid Glass on macOS 26+, and native material fallbacks on earlier systems.
+- **Native interface** with Liquid Glass, Chinese and English localization, and light and dark appearances.
 - **Appearance and animation**: Adjust the history window between clear and legible glass, and choose an open animation such as Spotlight, Bounce, or Zoom, with a live preview in Settings.
 
 <details>
@@ -82,7 +82,7 @@ Glass primarily supports the window and action surfaces, with text, images, and 
 
 A slider in Settings moves the history window’s glass between Clear and Legible. The default range keeps text readable; Unrestricted Adjustment allows more transparent materials. Reduce Transparency always uses the legible material, and Reduce Motion turns the open animation into a fade.
 
-The history window uses AppKit’s `NSGlassEffectView`; the action panel uses SwiftUI’s `glassEffect`. On macOS 14–15, both fall back to native `NSVisualEffectView` materials while retaining the same core features and interactions. The system renders these materials, so their appearance changes with light or dark mode and the background.
+The history window uses AppKit’s `NSGlassEffectView` and the action panel uses SwiftUI’s `glassEffect`. The appearance adapts to the background and the system’s light or dark mode.
 
 ## Installation
 
@@ -90,7 +90,7 @@ The history window uses AppKit’s `NSGlassEffectView`; the action panel uses Sw
 
 | Item | Requirement |
 | --- | --- |
-| System | macOS 14 or later |
+| System | macOS 26 or later |
 | Hardware | Apple Silicon Mac (M1 or later); Intel Macs are not supported |
 | Build tools | Xcode 26+ with Swift 6.2+ and command-line tools |
 
@@ -152,7 +152,9 @@ The production app stores history metadata and attachments at:
 
 **History files are not separately encrypted.** Configure retention and entry limits to suit your needs, and delete content you do not want to keep.
 
-When upgrading, Cliplet attempts to migrate data from `~/Library/Application Support/ClipboardNative/`. If existing history in the new directory is inaccessible, Cliplet reports the error and blocks writes to protect that history and avoid saving new entries in the old directory.
+Cliplet reads version 1 history from this directory only. If loading fails or multiple entries share an ID, it preserves the file and blocks writes.
+
+In Settings, choose an entry limit and click Apply. If this would remove existing entries, Cliplet asks you to confirm the number of unpinned entries to delete.
 
 ## Development
 
@@ -191,7 +193,7 @@ Sources/ClipletKit/
 ├── App/          # App lifecycle, windows, and dependency setup
 ├── Domain/       # History retention, sorting, and search rules
 ├── Models/       # Clipboard entry models
-├── Persistence/  # History and attachment storage, data migration
+├── Persistence/  # History and attachment storage
 ├── Services/     # Clipboard monitoring, recognition, shortcuts, and pasting
 ├── UI/           # SwiftUI views and presentation logic
 └── Resources/    # Icons and localization
@@ -199,9 +201,7 @@ Tests/            # Regression and performance tests
 scripts/          # Build, packaging, and validation scripts
 ```
 
-CI runs formatting checks, regression tests, arm64 packaging, a launch check and performance tests on macOS 15. A macOS 26 job also verifies that the archived app launches after extraction.
-
-To verify the minimum supported version, manually run **macOS CI** on the default branch with `run_macos_14_smoke` selected. This check needs a self-hosted Apple Silicon Mac running macOS 14 with a logged-in desktop session, Python 3 and the labels `self-hosted`, `macOS`, `ARM64` and `cliplet-macos-14`.
+CI runs formatting checks, regression tests, arm64 packaging and performance tests on macOS 26. It verifies launch both before and after extracting the archived app.
 
 ## Contributing
 

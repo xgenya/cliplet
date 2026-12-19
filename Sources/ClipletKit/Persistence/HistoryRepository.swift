@@ -9,14 +9,16 @@ protocol HistoryPersistence: AnyObject {
 }
 
 enum HistoryStorageError: LocalizedError {
-    case loadRequired, unsupportedVersion(Int), invalidPayload, missingPayload
+    case loadRequired, unsupportedVersion(Int), duplicateIdentifier, invalidPayload, missingPayload, corruptPayload
 
     var errorDescription: String? {
         switch self {
         case .loadRequired: return "History could not be loaded. The original file has been preserved."
-        case .unsupportedVersion: return "This history was created by a newer application version."
+        case .unsupportedVersion: return "This history format is unsupported."
+        case .duplicateIdentifier: return "Multiple history entries have the same identifier."
         case .invalidPayload: return "History contains an invalid payload reference."
         case .missingPayload: return "A history payload is missing or inaccessible."
+        case .corruptPayload: return "A history payload does not match its stored content hash."
         }
     }
 }
@@ -30,7 +32,6 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
         let version: Int
         let items: [ClipboardItem]
     }
-    private struct Header: Decodable { let version: Int }
     private let directory: URL
     private var historyURL: URL { directory.appendingPathComponent("history.json") }
     private var payloadDirectory: URL { directory.appendingPathComponent("Payloads", isDirectory: true) }
@@ -53,29 +54,8 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
     }
 
     static var defaultDirectory: URL {
-        directory(
-            in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
-            environment: .current)
-    }
-
-    static func directory(in support: URL, environment: AppEnvironment) -> URL {
-        let destination = support.appendingPathComponent(environment.dataDirectoryName, isDirectory: true)
-        let legacy = support.appendingPathComponent(environment.legacyDataDirectoryName, isDirectory: true)
-        guard !isMissing(legacy) else { return destination }
-        if isMissing(destination) {
-            do {
-                try FileManager.default.moveItem(at: legacy, to: destination)
-                return destination
-            } catch {
-                // A failed move can leave both directories in place.
-            }
-        }
-        // Let load() report access failures instead of silently switching history.
-        return isMissing(destination.appendingPathComponent("history.json")) ? legacy : destination
-    }
-
-    private static func isMissing(_ url: URL) -> Bool {
-        access(url.path, F_OK) != 0 && errno == ENOENT
+        URL.applicationSupportDirectory.appendingPathComponent(
+            AppEnvironment.current.dataDirectoryName, isDirectory: true)
     }
 
     func load() throws -> [ClipboardItem] {
@@ -90,24 +70,14 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
                     lastError = nil
                     return []
                 }
-                let decoder = JSONDecoder()
-                let legacy = data.first(where: { ![9, 10, 13, 32].contains($0) }) == 91
-                var items: [ClipboardItem]
-                if legacy {
-                    items = try decoder.decode([ClipboardItem].self, from: data)
-                } else {
-                    let header = try decoder.decode(Header.self, from: data)
-                    guard header.version == 1 else { throw HistoryStorageError.unsupportedVersion(header.version) }
-                    items = try decoder.decode(Document.self, from: data).items
-                }
-                items = try items.compactMap { try validatedItem($0) }
+                let document = try JSONDecoder().decode(Document.self, from: data)
+                guard document.version == 1 else { throw HistoryStorageError.unsupportedVersion(document.version) }
+                try Self.validateIdentifiers(document.items)
+                let items = try document.items.compactMap { try validatedItem($0) }
                 canWrite = true
-                // Migration commits payloads before replacing the legacy metadata file.
-                if legacy { items = try commit(items) }
                 lastError = nil
                 return items
             } catch {
-                canWrite = false
                 lastError = error
                 throw error
             }
@@ -153,7 +123,15 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
         pending.completion(result)
     }
 
+    private static func validateIdentifiers(_ items: [ClipboardItem]) throws {
+        var ids = Set<UUID>(minimumCapacity: items.count)
+        for item in items {
+            guard ids.insert(item.id).inserted else { throw HistoryStorageError.duplicateIdentifier }
+        }
+    }
+
     private func commit(_ items: [ClipboardItem]) throws -> [ClipboardItem] {
+        try Self.validateIdentifiers(items)
         let manager = FileManager.default
         try manager.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -169,7 +147,7 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
             var references = item.payloadReferences ?? [:]
             for (key, data) in [("image", item.imageData), ("rtf", item.rtfData), ("html", item.htmlData)] {
                 guard let data else { continue }
-                let name = ClipboardItem.hash(parts: [data]) + ".payload"
+                let name = Self.payloadName(for: data)
                 if supplied.insert(name).inserted { try storePayload(data, named: name) }
                 references[key] = name
             }
@@ -228,6 +206,10 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
         if access(url.path, R_OK) == 0 { return true }
         guard errno == ENOENT else { throw HistoryStorageError.missingPayload }
         return false
+    }
+
+    static func payloadName(for data: Data) -> String {
+        ClipboardItem.hash(parts: [data]) + ".payload"
     }
 
     static func isPayloadName(_ name: String) -> Bool {

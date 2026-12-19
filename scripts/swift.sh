@@ -11,7 +11,7 @@ MACOS_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 SUBCOMMAND="${1:?Usage: swift.sh build|test|run [arguments...]}"
 shift
 # Preserve the actual SDK for AppKit's Liquid Glass behavior while keeping
-# the macOS 14 deployment target. Native SwiftPM can otherwise conflate them.
+# the macOS 26 deployment target. Native SwiftPM can otherwise conflate them.
 exec swift "$SUBCOMMAND" --arch arm64 --disable-sandbox --scratch-path .build --sdk "$MACOS_SDK_PATH" \
-    -Xswiftc -warnings-as-errors -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$MACOS_SDK_VERSION" \
+    -Xswiftc -warnings-as-errors -Xlinker -platform_version -Xlinker macos -Xlinker 26.0 -Xlinker "$MACOS_SDK_VERSION" \
     "$@"

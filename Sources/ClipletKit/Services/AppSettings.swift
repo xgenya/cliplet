@@ -99,12 +99,13 @@ final class AppSettings: ObservableObject {
         panelUnrestrictedGlass = defaults.bool(forKey: Key.panelUnrestrictedGlass)
         panelAnimation =
             PanelAnimation(rawValue: defaults.string(forKey: Key.panelAnimation) ?? "")?.resolved ?? .spotlight
-        globalHotkey = GlobalHotkey(
-            keyCode: UInt32(defaults.integer(forKey: Key.hotkeyKeyCode)),
-            carbonModifiers: UInt32(defaults.integer(forKey: Key.hotkeyModifiers)),
-            keyEquivalent: defaults.string(forKey: Key.hotkeyKeyEquivalent) ?? GlobalHotkey.defaultValue.keyEquivalent,
-            keyDisplay: defaults.string(forKey: Key.hotkeyKeyDisplay) ?? GlobalHotkey.defaultValue.keyDisplay
-        )
+        globalHotkey =
+            GlobalHotkey(
+                keyCode: defaults.object(forKey: Key.hotkeyKeyCode) as? Int ?? -1,
+                carbonModifiers: defaults.object(forKey: Key.hotkeyModifiers) as? Int ?? 0,
+                keyEquivalent: defaults.string(forKey: Key.hotkeyKeyEquivalent) ?? "",
+                keyDisplay: defaults.string(forKey: Key.hotkeyKeyDisplay) ?? ""
+            ) ?? .defaultValue
         let exclusions = (defaults.stringArray(forKey: Key.excludedBundleIDs) ?? []).joined(separator: "\n")
         excludedBundleIDsText = exclusions
         excludedBundleIDs = Set(Self.parseExclusions(exclusions))

@@ -1,16 +1,30 @@
 import AppKit
+import ImageIO
 
-/// The system clipboard boundary. Unit tests use an in-memory implementation and
-/// never connect to the user's pasteboard server.
+enum ClipboardImage {
+    /// A partial header can initialize NSImage without supplying any pixels.
+    @MainActor
+    static func decode(_ data: Data) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            CGImageSourceGetStatus(source) == .statusComplete,
+            let image = CGImageSourceCreateImageAtIndex(
+                source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+            CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+        else { return nil }
+        return NSImage(cgImage: image, size: .zero)
+    }
+}
+
+/// Tests use either an in-memory implementation or a dedicated, uniquely named board.
 protocol ClipboardAccess {
     var changeCount: Int { get }
+    var items: [NSPasteboardItem]? { get }
     var types: [NSPasteboard.PasteboardType]? { get }
     func string(forType type: NSPasteboard.PasteboardType) -> String?
     func data(forType type: NSPasteboard.PasteboardType) -> Data?
     func fileURLs() -> [URL]
-    func clear()
-    func writeText(_ text: String, rtf: Data?, html: Data?) -> Bool
-    func writeImage(_ image: NSImage) -> Bool
+    func writeText(_ text: String, rtf: Data?, html: Data?, url: String?) -> Bool
+    func writeImage(tiff: Data) -> Bool
     func writeFiles(_ urls: [URL]) -> Bool
 }
 
@@ -18,23 +32,34 @@ struct SystemClipboard: ClipboardAccess {
     let pasteboard: NSPasteboard
     init(pasteboard: NSPasteboard = .general) { self.pasteboard = pasteboard }
     var changeCount: Int { pasteboard.changeCount }
+    var items: [NSPasteboardItem]? { pasteboard.pasteboardItems }
     var types: [NSPasteboard.PasteboardType]? { pasteboard.types }
     func string(forType type: NSPasteboard.PasteboardType) -> String? { pasteboard.string(forType: type) }
     func data(forType type: NSPasteboard.PasteboardType) -> Data? { pasteboard.data(forType: type) }
     func fileURLs() -> [URL] {
         pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
-    func clear() { pasteboard.clearContents() }
-    func writeText(_ text: String, rtf: Data?, html: Data?) -> Bool {
-        var types: [NSPasteboard.PasteboardType] = [.string]
-        if rtf != nil { types.append(.rtf) }
-        if html != nil { types.append(.html) }
-        pasteboard.declareTypes(types, owner: nil)
-        let result = pasteboard.setString(text, forType: .string)
-        if let rtf { pasteboard.setData(rtf, forType: .rtf) }
-        if let html { pasteboard.setData(html, forType: .html) }
-        return result
+    func writeText(_ text: String, rtf: Data?, html: Data?, url: String?) -> Bool {
+        let entry = NSPasteboardItem()
+        guard entry.setString(text, forType: .string) else { return false }
+        if let rtf, !entry.setData(rtf, forType: .rtf) { return false }
+        if let html, !entry.setData(html, forType: .html) { return false }
+        if let url, !entry.setString(url, forType: .URL) { return false }
+        return replace(with: [entry])
     }
-    func writeImage(_ image: NSImage) -> Bool { pasteboard.writeObjects([image]) }
-    func writeFiles(_ urls: [URL]) -> Bool { pasteboard.writeObjects(urls as [NSURL]) }
+
+    func writeImage(tiff: Data) -> Bool {
+        let entry = NSPasteboardItem()
+        guard !tiff.isEmpty, entry.setData(tiff, forType: .tiff) else { return false }
+        return replace(with: [entry])
+    }
+
+    func writeFiles(_ urls: [URL]) -> Bool {
+        replace(with: urls as [NSURL])
+    }
+
+    private func replace(with objects: [NSPasteboardWriting]) -> Bool {
+        pasteboard.clearContents()
+        return pasteboard.writeObjects(objects)
+    }
 }

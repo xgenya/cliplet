@@ -21,7 +21,7 @@ assert identities(binary) == identities(symbols), "dSYM does not match the execu
 assert set(identities(binary)) == {"arm64"}, "Release must contain only the Apple Silicon (arm64) architecture"
 build_versions = output("xcrun", "vtool", "-show-build", str(binary))
 minimums = re.findall(r"minos\s+([\d.]+)", build_versions)
-assert minimums == ["14.0"], "Unexpected minimum macOS version"
+assert minimums == ["26.0"], "Unexpected minimum macOS version"
 sdks = re.findall(r"sdk\s+([\d.]+)", build_versions)
 expected_sdk = output("xcrun", "--sdk", "macosx", "--show-sdk-version").strip()
 assert sdks == [expected_sdk], "Linked SDK must match the build SDK"

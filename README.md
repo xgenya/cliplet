@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/xgenya/cliplet/actions/workflows/ci.yml"><img src="https://github.com/xgenya/cliplet/actions/workflows/ci.yml/badge.svg" alt="macOS CI"></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B-111111?logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/macOS-26%2B-111111?logo=apple" alt="macOS 26+">
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-111111?logo=apple" alt="Apple Silicon">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-00897B" alt="MIT License"></a>
 </p>
@@ -47,7 +47,7 @@ Cliplet 是独立项目，与 Raycast 无隶属关系。这里的参考指使用
 - **键盘操作**：通过全局快捷键打开历史，使用方向键选择条目，通过操作面板执行更多操作。
 - **图片识别**：使用 Apple Vision 在本机识别图片中的文字和二维码，支持搜索和复制识别结果。
 - **记录控制**：暂停记录、排除指定应用，设置保留期限、数量上限和登录启动。
-- **原生界面**：支持中文、英文及浅色、深色外观；macOS 26+ 使用 Liquid Glass，较旧系统使用原生材质回退。
+- **原生界面**支持 Liquid Glass、中英文和浅色、深色外观。
 - **外观与动画**：在设置中调节历史窗口的透明度与清晰度，并从聚焦、弹性、缩放等预设中选择打开动画，均可实时预览。
 
 <details>
@@ -82,7 +82,7 @@ Cliplet 是独立项目，与 Raycast 无隶属关系。这里的参考指使用
 
 设置中的滑块可在「透明」与「清晰」之间调节历史窗口的玻璃。默认范围保证文字可读；开启「自由调节」后可使用更透明的材质。开启系统「降低透明度」时始终使用清晰的材质，开启「减弱动态效果」时打开动画改为淡入。
 
-历史窗口通过 AppKit 的 `NSGlassEffectView` 实现，快捷操作面板使用 SwiftUI 的 `glassEffect`。在 macOS 14–15 上，两者回退为 `NSVisualEffectView` 原生材质，保留相同的核心功能与操作流程。实际材质表现由系统渲染，会随浅色 / 深色外观和背景变化。
+历史窗口使用 AppKit 的 `NSGlassEffectView`，快捷操作面板使用 SwiftUI 的 `glassEffect`。实际材质表现会随浅色、深色外观和背景变化。
 
 ## 安装
 
@@ -90,7 +90,7 @@ Cliplet 是独立项目，与 Raycast 无隶属关系。这里的参考指使用
 
 | 项目 | 要求 |
 | --- | --- |
-| 系统 | macOS 14 或更新版本 |
+| 系统 | macOS 26 或更新版本 |
 | 硬件 | Apple Silicon Mac（M1 及更新机型），不支持 Intel Mac |
 | 构建工具 | Xcode 26+，包含 Swift 6.2+ 和命令行工具 |
 
@@ -152,7 +152,9 @@ Cliplet 根据前台应用推断复制来源。切换应用时，如果涉及排
 
 **历史文件未单独加密。** 请根据需要设置保留期限和数量上限，及时删除不应保留的内容。
 
-从旧版升级时，应用会尝试迁移 `~/Library/Application Support/ClipboardNative/` 中的数据。如果新目录已有历史但暂时无法读取，应用会提示错误并停止写入，以免覆盖历史或将新记录写入旧目录。
+Cliplet 只读取此目录中的 v1 历史文件。无法读取文件或发现重复条目标识时，应用会保留原文件并停止写入。
+
+在设置中编辑条数上限后，点击“应用”才会生效。若会删除现有记录，Cliplet 会先显示将删除的未置顶条数，请你确认。
 
 ## 开发
 
@@ -191,7 +193,7 @@ Sources/ClipletKit/
 ├── App/          # 应用生命周期、窗口和依赖组装
 ├── Domain/       # 历史保留、排序与搜索规则
 ├── Models/       # 剪贴板条目模型
-├── Persistence/  # 历史与附件存储、数据迁移
+├── Persistence/  # 历史与附件存储
 ├── Services/     # 剪贴板监听、识别、快捷键与粘贴
 ├── UI/           # SwiftUI 视图与展示逻辑
 └── Resources/    # 图标和本地化资源
@@ -199,9 +201,7 @@ Tests/            # 回归与性能测试
 scripts/          # 构建、打包与检查脚本
 ```
 
-CI 在 macOS 15 上执行格式检查、回归测试、arm64 应用打包、启动检查和性能测试，并在 macOS 26 上验证归档产物解压后能否启动。
-
-要验证最低支持版本，在默认分支手动运行 **macOS CI** 并勾选 `run_macos_14_smoke`。这项检查需要一台已登录图形会话、安装了 Python 3 的自托管 macOS 14 Apple Silicon Mac，运行器标签为 `self-hosted`、`macOS`、`ARM64` 和 `cliplet-macos-14`。
+CI 在 macOS 26 上执行格式检查、回归测试、arm64 应用打包和性能测试，并在打包后和归档解压后分别验证应用能否启动。
 
 ## 参与贡献
 

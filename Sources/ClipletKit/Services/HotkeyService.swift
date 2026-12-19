@@ -9,11 +9,11 @@ struct GlobalHotkey: Equatable {
     let keyDisplay: String
 
     static let defaultValue = GlobalHotkey(
-        keyCode: UInt32(kVK_ANSI_V),
-        carbonModifiers: UInt32(optionKey),
+        keyCode: kVK_ANSI_V,
+        carbonModifiers: optionKey,
         keyEquivalent: "v",
         keyDisplay: "V"
-    )
+    )!
 
     var displayString: String {
         var result = ""
@@ -33,29 +33,29 @@ struct GlobalHotkey: Equatable {
         return result
     }
 
-    init(keyCode: UInt32, carbonModifiers: UInt32, keyEquivalent: String, keyDisplay: String) {
-        self.keyCode = keyCode
-        self.carbonModifiers = carbonModifiers
+    init?(keyCode: Int, carbonModifiers: Int, keyEquivalent: String, keyDisplay: String) {
+        // Validate recorded and stored shortcuts before narrowing or registering them system-wide.
+        let required = cmdKey | optionKey | controlKey
+        guard (0...127).contains(keyCode), carbonModifiers & required != 0,
+            carbonModifiers & ~(required | shiftKey) == 0, !keyEquivalent.isEmpty, !keyDisplay.isEmpty
+        else { return nil }
+        self.keyCode = UInt32(keyCode)
+        self.carbonModifiers = UInt32(carbonModifiers)
         self.keyEquivalent = keyEquivalent
         self.keyDisplay = keyDisplay
     }
 
     init?(event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        var modifiers: UInt32 = 0
-        if flags.contains(.control) { modifiers |= UInt32(controlKey) }
-        if flags.contains(.option) { modifiers |= UInt32(optionKey) }
-        if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
-        if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
-        // Shift alone would capture ordinary typing system-wide.
-        guard modifiers & ~UInt32(shiftKey) != 0 else { return nil }
-
+        var modifiers = 0
+        if flags.contains(.control) { modifiers |= controlKey }
+        if flags.contains(.option) { modifiers |= optionKey }
+        if flags.contains(.shift) { modifiers |= shiftKey }
+        if flags.contains(.command) { modifiers |= cmdKey }
         let equivalent = event.charactersIgnoringModifiers ?? ""
-        guard !equivalent.isEmpty else { return nil }
-        keyCode = UInt32(event.keyCode)
-        carbonModifiers = modifiers
-        keyEquivalent = equivalent.lowercased()
-        keyDisplay = Self.displayName(keyCode: event.keyCode, characters: equivalent)
+        self.init(
+            keyCode: Int(event.keyCode), carbonModifiers: modifiers, keyEquivalent: equivalent.lowercased(),
+            keyDisplay: Self.displayName(keyCode: event.keyCode, characters: equivalent))
     }
 
     private static func displayName(keyCode: UInt16, characters: String) -> String {

@@ -12,55 +12,27 @@ final class HistoryRepositoryTests: XCTestCase {
 
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: directory) }
 
-    func testLegacyHistoryDirectoryMovesToClipletWithoutLosingPayloads() throws {
-        let legacy = directory.appendingPathComponent(AppEnvironment.production.legacyDataDirectoryName)
-        let payloads = legacy.appendingPathComponent("Payloads")
-        try FileManager.default.createDirectory(at: payloads, withIntermediateDirectories: true)
-        let metadata = Data("existing history".utf8)
-        let attachment = Data([1, 2, 3])
-        try metadata.write(to: legacy.appendingPathComponent("history.json"))
-        try attachment.write(to: payloads.appendingPathComponent("image.payload"))
-
-        let migrated = HistoryRepository.directory(in: directory, environment: .production)
-        XCTAssertEqual(migrated.lastPathComponent, "Cliplet")
-        XCTAssertEqual(try Data(contentsOf: migrated.appendingPathComponent("history.json")), metadata)
-        XCTAssertEqual(try Data(contentsOf: migrated.appendingPathComponent("Payloads/image.payload")), attachment)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+    private struct Document: Encodable {
+        let version = 1
+        let items: [ClipboardItem]
     }
 
-    func testExistingDestinationDoesNotOverwriteLegacyHistory() throws {
-        let legacy = directory.appendingPathComponent(
-            AppEnvironment.production.legacyDataDirectoryName, isDirectory: true)
-        let destination = directory.appendingPathComponent(
-            AppEnvironment.production.dataDirectoryName, isDirectory: true)
-        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        try Data("legacy".utf8).write(to: legacy.appendingPathComponent("history.json"))
-
-        XCTAssertEqual(HistoryRepository.directory(in: directory, environment: .production), legacy)
-        try Data("new".utf8).write(to: destination.appendingPathComponent("history.json"))
-        XCTAssertEqual(HistoryRepository.directory(in: directory, environment: .production), destination)
-        XCTAssertEqual(try Data(contentsOf: legacy.appendingPathComponent("history.json")), Data("legacy".utf8))
-    }
-
-    func testInaccessibleDestinationDoesNotSwitchToLegacyHistory() throws {
+    func testInaccessibleHistoryDirectoryBlocksWritesAfterPermissionsReturn() throws {
         let files = FileManager.default
-        let legacy = directory.appendingPathComponent(
-            AppEnvironment.production.legacyDataDirectoryName, isDirectory: true)
-        let destination = directory.appendingPathComponent(
-            AppEnvironment.production.dataDirectoryName, isDirectory: true)
-        for folder in [legacy, destination] {
-            try files.createDirectory(at: folder, withIntermediateDirectories: true)
-            try JSONEncoder().encode([fixtureItem()]).write(to: folder.appendingPathComponent("history.json"))
-        }
+        let destination = directory.appendingPathComponent("Cliplet", isDirectory: true)
+        let metadata = destination.appendingPathComponent("history.json")
+        try files.createDirectory(at: destination, withIntermediateDirectories: true)
+        let original = try JSONEncoder().encode(Document(items: [fixtureItem()]))
+        try original.write(to: metadata)
         try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
         defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destination.path) }
-        try XCTSkipIf(
-            files.isReadableFile(atPath: destination.appendingPathComponent("history.json").path),
-            "This process can bypass directory permissions")
-        let selected = HistoryRepository.directory(in: directory, environment: .production)
-        XCTAssertEqual(selected, destination)
-        XCTAssertThrowsError(try HistoryRepository(directory: selected).load())
+        try XCTSkipIf(files.isReadableFile(atPath: metadata.path), "This process can bypass directory permissions")
+        let repository = HistoryRepository(directory: destination)
+        XCTAssertThrowsError(try repository.load())
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destination.path)
+        repository.save([fixtureItem("new")]) { _ in }
+        XCTAssertThrowsError(try repository.flush())
+        XCTAssertEqual(try Data(contentsOf: metadata), original)
     }
 
     func testFlushCommitsLatestSnapshotWithoutWaitingForDebounce() throws {
@@ -101,9 +73,12 @@ final class HistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(try HistoryRepository(directory: directory).load().map(\.id), [newest.id])
     }
 
-    func testCorruptAndFutureFilesAreNeverOverwritten() throws {
-        for contents in ["broken JSON", "{\"version\":99,\"items\":[]}"] {
-            let original = Data(contents.utf8)
+    func testCorruptAndUnsupportedHistoryIsNeverOverwritten() throws {
+        let unversioned = try JSONEncoder().encode([fixtureItem(image: Data([1, 2, 3]))])
+        for original in [
+            Data("broken JSON".utf8), unversioned,
+            Data(#"{"version":0,"items":[]}"#.utf8), Data(#"{"version":99,"items":[]}"#.utf8),
+        ] {
             try original.write(to: historyURL)
             let repository = HistoryRepository(directory: directory)
             XCTAssertThrowsError(try repository.load())
@@ -124,18 +99,21 @@ final class HistoryRepositoryTests: XCTestCase {
         XCTAssertTrue(isDirectory.boolValue)
     }
 
-    func testLegacyMigrationExternalizesAndLazilyLoadsAllPayloadKinds() throws {
+    func testSaveExternalizesAndLazilyLoadsAllPayloadKinds() throws {
         var item = fixtureItem(image: Data(repeating: 42, count: 100_000))
         item.rtfData = Data("synthetic rtf".utf8)
         item.htmlData = Data("<b>synthetic html</b>".utf8)
-        try JSONEncoder().encode([item]).write(to: historyURL)
-        let migrated = try XCTUnwrap(HistoryRepository(directory: directory).load().first)
-        XCTAssertNil(migrated.imageData)
-        XCTAssertNil(migrated.rtfData)
-        XCTAssertNil(migrated.htmlData)
-        XCTAssertEqual(try migrated.payloadData(for: "image"), item.imageData)
-        XCTAssertEqual(try migrated.payloadData(for: "rtf"), item.rtfData)
-        XCTAssertEqual(try migrated.payloadData(for: "html"), item.htmlData)
+        let repository = HistoryRepository(directory: directory)
+        _ = try repository.load()
+        repository.save([item]) { _ in }
+        try repository.flush()
+        let stored = try XCTUnwrap(HistoryRepository(directory: directory).load().first)
+        XCTAssertNil(stored.imageData)
+        XCTAssertNil(stored.rtfData)
+        XCTAssertNil(stored.htmlData)
+        XCTAssertEqual(try stored.payloadData(for: "image"), item.imageData)
+        XCTAssertEqual(try stored.payloadData(for: "rtf"), item.rtfData)
+        XCTAssertEqual(try stored.payloadData(for: "html"), item.htmlData)
         XCTAssertLessThan(try Data(contentsOf: historyURL).count, 3_000)
         let document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: historyURL)) as? [String: Any])
         XCTAssertEqual(document["version"] as? Int, 1)
@@ -144,17 +122,64 @@ final class HistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(permissions, 0o600)
     }
 
-    func testFailedMigrationPreservesLegacyFile() throws {
-        let original = try JSONEncoder().encode([fixtureItem(image: Data([1, 2, 3]))])
+    func testDuplicateIdentifiersInHistoryBlockLoadingAndOverwriting() throws {
+        let ordinary = fixtureItem("ordinary")
+        var pinned = fixtureItem("pinned", pinned: true)
+        pinned.id = ordinary.id
+        let original = try JSONEncoder().encode(Document(items: [ordinary, pinned]))
         try original.write(to: historyURL)
-        let repository = HistoryRepository(directory: directory) { data, url in
-            if url.lastPathComponent == "history.json" { throw CocoaError(.fileWriteOutOfSpace) }
-            try data.write(to: url, options: .atomic)
-        }
+        let repository = HistoryRepository(directory: directory)
         XCTAssertThrowsError(try repository.load())
         repository.save([]) { _ in }
         XCTAssertThrowsError(try repository.flush())
         XCTAssertEqual(try Data(contentsOf: historyURL), original)
+    }
+
+    func testDuplicateIdentifiersInSnapshotAreRejectedBeforeAnyWrite() throws {
+        let repository = HistoryRepository(directory: directory)
+        _ = try repository.load()
+        let pinned = fixtureItem("pinned", pinned: true)
+        repository.save([pinned]) { _ in }
+        try repository.flush()
+        let original = try Data(contentsOf: historyURL)
+        var image = fixtureItem(image: Data([1, 2, 3]))
+        image.id = pinned.id
+        repository.save([pinned, image]) { _ in }
+        XCTAssertThrowsError(try repository.flush())
+        XCTAssertEqual(try Data(contentsOf: historyURL), original)
+        let payloads = directory.appendingPathComponent("Payloads")
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: payloads.path).isEmpty)
+    }
+
+    @MainActor
+    func testAlteredPayloadIsRejectedOnDemandAndRecopyRepairsIt() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        var item = fixtureItem("Good")
+        item.htmlData = Data("<b>Good</b>".utf8)
+        let repository = HistoryRepository(directory: directory)
+        _ = try repository.load()
+        repository.save([item]) { _ in }
+        try repository.flush()
+        let name = try XCTUnwrap(repository.load().first?.payloadReferences?["html"])
+        let payload = directory.appendingPathComponent("Payloads/\(name)")
+        try Data("<b>Oops</b>".utf8).write(to: payload, options: .atomic)
+
+        // Loading the metadata stays lazy. Reading the changed file must fail before clearing the clipboard.
+        let stored = try XCTUnwrap(repository.load().first)
+        XCTAssertNil(stored.htmlData)
+        XCTAssertThrowsError(try stored.payloadData(for: "html"))
+        let board = MemoryClipboard()
+        board.setString("previous", forType: .string)
+        let paste = PasteService(settings: settings, pasteboard: board)
+        XCTAssertFalse(paste.write(stored))
+        XCTAssertEqual(board.string(forType: .string), "previous")
+        XCTAssertNil(board.data(forType: .html))
+
+        repository.save([item]) { _ in }
+        try repository.flush()
+        XCTAssertTrue(paste.write(stored))
+        XCTAssertEqual(board.data(forType: .html), item.htmlData)
     }
 
     func testInlineDataRepairsTruncatedOrChangedAttachmentsAndReusesValidCopies() throws {
@@ -165,8 +190,10 @@ final class HistoryRepositoryTests: XCTestCase {
         let url = payloads.appendingPathComponent(item.contentHash + ".payload")
         try files.createDirectory(at: payloads, withIntermediateDirectories: true)
         try Data().write(to: url)
-        try JSONEncoder().encode([item]).write(to: historyURL)
         let repository = HistoryRepository(directory: directory)
+        _ = try repository.load()
+        repository.save([item]) { _ in }
+        try repository.flush()
         XCTAssertEqual(try repository.load().first?.payloadData(for: "image"), image)
 
         try Data([9, 8, 7]).write(to: url)
@@ -311,7 +338,7 @@ final class HistoryRepositoryTests: XCTestCase {
         for reference in [["image": "../outside"], ["image": unreadable], ["unknown": missing]] {
             var item = fixtureItem()
             item.payloadReferences = reference
-            let original = try JSONEncoder().encode([item])
+            let original = try JSONEncoder().encode(Document(items: [item]))
             try original.write(to: historyURL)
             let repository = HistoryRepository(directory: directory)
             XCTAssertThrowsError(try repository.load())
@@ -359,7 +386,7 @@ final class HistoryRepositoryTests: XCTestCase {
         image.kind = .image
         image.text = nil
         image.payloadReferences = ["image": missing]
-        try JSONEncoder().encode([text, image]).write(to: historyURL)
+        try JSONEncoder().encode(Document(items: [text, image])).write(to: historyURL)
         let repository = HistoryRepository(directory: directory)
         let loaded = try repository.load()
         XCTAssertEqual(loaded.map(\.id), [text.id])

@@ -34,9 +34,9 @@ extension ClipboardItem {
             return L10n.format("%d files", fileURLs.count)
         }
         if kind == .image { return L10n.tr("Image") }
-        let firstLine =
-            text?.prefix(200).split(maxSplits: 1, whereSeparator: \.isNewline).first.map(String.init) ?? kind.title
-        return firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let text else { return kind.title }
+        let firstLine = text.drop(while: \.isWhitespace).prefix(200).prefix(while: { !$0.isNewline })
+        return firstLine.isEmpty ? kind.title : firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var detail: String {

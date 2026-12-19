@@ -39,6 +39,7 @@ final class MemoryClipboard: ClipboardAccess {
     // Simulate another application copying between the type check and a particular payload read.
     var beforeRead: ((NSPasteboard.PasteboardType, MemoryClipboard) -> Void)?
     private(set) var changeCount = 0
+    var items: [NSPasteboardItem]?
     var types: [NSPasteboard.PasteboardType]? { Array(values.keys) }
     func data(forType type: NSPasteboard.PasteboardType) -> Data? {
         beforeRead?(type, self)
@@ -60,19 +61,25 @@ final class MemoryClipboard: ClipboardAccess {
     func setString(_ text: String, forType type: NSPasteboard.PasteboardType) {
         setData(Data(text.utf8), forType: type)
     }
-    func writeText(_ text: String, rtf: Data?, html: Data?) -> Bool {
+    func writeText(_ text: String, rtf: Data?, html: Data?, url: String? = nil) -> Bool {
         clear()
         setString(text, forType: .string)
         if let rtf { setData(rtf, forType: .rtf) }
         if let html { setData(html, forType: .html) }
+        if let url { setString(url, forType: .URL) }
         return true
     }
-    func writeImage(_ image: NSImage) -> Bool {
-        guard let data = image.tiffRepresentation else { return false }
-        setData(data, forType: .tiff)
+    func writeImage(tiff: Data) -> Bool {
+        clear()
+        setData(tiff, forType: .tiff)
         return true
     }
-    func writeFiles(_ urls: [URL]) -> Bool { !urls.isEmpty }
+    func writeFiles(_ urls: [URL]) -> Bool {
+        guard let first = urls.first else { return false }
+        clear()
+        setString(first.absoluteString, forType: .fileURL)
+        return true
+    }
 }
 
 @MainActor
