@@ -24,6 +24,9 @@
 
 ### Fixed
 
+- An inaccessible attachment directory now stops history loading and protects the saved history from replacement.
+- Resuming recording skips copies made while recording was paused, even between polls.
+- If the clipboard changes during a read, Cliplet checks the new copy's privacy markers on the next poll.
 - Prefer Plain Text no longer pastes recognized text in place of an image.
 - Global shortcuts require Command, Option or Control; Shift alone is rejected.
 - Automatic paste uses the V key of the current keyboard layout.

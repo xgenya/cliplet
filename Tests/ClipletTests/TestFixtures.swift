@@ -36,13 +36,21 @@ func isolatedSettings() -> (AppSettings, () -> Void) {
 
 final class MemoryClipboard: ClipboardAccess {
     private var values: [NSPasteboard.PasteboardType: Data] = [:]
+    // Simulate another application copying between the type check and a particular payload read.
+    var beforeRead: ((NSPasteboard.PasteboardType, MemoryClipboard) -> Void)?
     private(set) var changeCount = 0
     var types: [NSPasteboard.PasteboardType]? { Array(values.keys) }
-    func data(forType type: NSPasteboard.PasteboardType) -> Data? { values[type] }
-    func string(forType type: NSPasteboard.PasteboardType) -> String? {
-        values[type].flatMap { String(data: $0, encoding: .utf8) }
+    func data(forType type: NSPasteboard.PasteboardType) -> Data? {
+        beforeRead?(type, self)
+        return values[type]
     }
-    func fileURLs() -> [URL] { [] }
+    func string(forType type: NSPasteboard.PasteboardType) -> String? {
+        data(forType: type).flatMap { String(data: $0, encoding: .utf8) }
+    }
+    func fileURLs() -> [URL] {
+        guard let value = string(forType: .fileURL), let url = URL(string: value), url.isFileURL else { return [] }
+        return [url]
+    }
     func clear() { values.removeAll(); changeCount += 1 }
     func clearContents() { clear() }
     func setData(_ data: Data, forType type: NSPasteboard.PasteboardType) {

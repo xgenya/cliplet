@@ -95,6 +95,90 @@ final class ClipboardMonitorTests: XCTestCase {
     }
 
     @MainActor
+    func testResumeSkipsUnpolledPausedContentButKeepsFirstNewCopy() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let store = ClipboardStore(settings: settings, repository: MemoryHistoryRepository(), maintenanceInterval: nil)
+        let pasteboard = MemoryClipboard()
+        let monitor = ClipboardMonitor(
+            store: store, settings: settings, pasteboard: pasteboard,
+            source: { ClipboardSource(bundleIdentifier: "test.source", name: "Test") })
+
+        settings.isPaused = true
+        pasteboard.setString("during pause", forType: .string)
+        settings.isPaused = false
+        monitor.poll()
+        XCTAssertTrue(store.items.isEmpty)
+
+        // The first poll after resuming may already see a new copy.
+        settings.isPaused = true
+        pasteboard.setString("during second pause", forType: .string)
+        settings.isPaused = false
+        pasteboard.setString("after resume", forType: .string)
+        monitor.poll()
+        XCTAssertEqual(store.items.compactMap(\.text), ["after resume"])
+    }
+
+    @MainActor
+    func testConcealedCopyDuringPayloadReadNeverEntersHistory() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let cases: [(NSPasteboard.PasteboardType, Data)] = [
+            (.fileURL, Data("file:///tmp/synthetic.txt".utf8)),
+            (.png, fixtureImage()),
+            (.string, Data("concealed".utf8)),
+            (.html, Data("<b>concealed</b>".utf8)),
+        ]
+        for (type, data) in cases {
+            let store = ClipboardStore(
+                settings: settings, repository: MemoryHistoryRepository(), maintenanceInterval: nil)
+            let pasteboard = MemoryClipboard()
+            let monitor = ClipboardMonitor(
+                store: store, settings: settings, pasteboard: pasteboard,
+                source: { ClipboardSource(bundleIdentifier: "test.source", name: "Test") })
+            defer { monitor.stop() }
+            pasteboard.setData(Data(), forType: type)
+            pasteboard.setString("ordinary", forType: .string)
+            pasteboard.beforeRead = { requested, board in
+                guard requested == type else { return }
+                board.beforeRead = nil
+                board.clear()
+                board.setData(data, forType: type)
+                board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+            }
+
+            monitor.poll()
+            XCTAssertNil(pasteboard.beforeRead, "Expected a read of \(type.rawValue)")
+            monitor.poll()
+            XCTAssertTrue(store.items.isEmpty, "Recorded a concealed copy while reading \(type.rawValue)")
+        }
+    }
+
+    @MainActor
+    func testNewRichTextCopyDuringReadIsCapturedIntactOnNextPoll() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let store = ClipboardStore(settings: settings, repository: MemoryHistoryRepository(), maintenanceInterval: nil)
+        let pasteboard = MemoryClipboard()
+        let monitor = ClipboardMonitor(
+            store: store, settings: settings, pasteboard: pasteboard,
+            source: { ClipboardSource(bundleIdentifier: "test.source", name: "Test") })
+        let html = Data("<b>second</b>".utf8)
+        _ = pasteboard.writeText("first", rtf: nil, html: Data("<b>first</b>".utf8))
+        pasteboard.beforeRead = { requested, board in
+            guard requested == .html else { return }
+            board.beforeRead = nil
+            _ = board.writeText("second", rtf: nil, html: html)
+        }
+
+        monitor.poll()
+        XCTAssertTrue(store.items.isEmpty)
+        monitor.poll()
+        XCTAssertEqual(store.items.compactMap(\.text), ["second"])
+        XCTAssertEqual(store.items.first?.htmlData, html)
+    }
+
+    @MainActor
     func testOwnRichTextWritesAreIgnoredUsingFinalChangeCount() async throws {
         let (settings, cleanup) = isolatedSettings()
         defer { cleanup() }

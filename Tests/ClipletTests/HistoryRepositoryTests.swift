@@ -195,9 +195,10 @@ final class HistoryRepositoryTests: XCTestCase {
             try? FileManager.default.setAttributes(
                 [.posixPermissions: 0o700], ofItemAtPath: payloads.appendingPathComponent(unreadable).path)
         }
-        for reference in ["../outside", unreadable] {
+        let missing = String(repeating: "b", count: 64) + ".payload"
+        for reference in [["image": "../outside"], ["image": unreadable], ["unknown": missing]] {
             var item = fixtureItem()
-            item.payloadReferences = ["image": reference]
+            item.payloadReferences = reference
             let original = try JSONEncoder().encode([item])
             try original.write(to: historyURL)
             let repository = HistoryRepository(directory: directory)
@@ -206,6 +207,36 @@ final class HistoryRepositoryTests: XCTestCase {
             XCTAssertThrowsError(try repository.flush())
             XCTAssertEqual(try Data(contentsOf: historyURL), original)
         }
+    }
+
+    func testInaccessiblePayloadDirectoryBlocksWritesAndPreservesPinnedImages() throws {
+        let files = FileManager.default
+        let payloads = directory.appendingPathComponent("Payloads", isDirectory: true)
+        let pinned = fixtureItem(pinned: true, image: Data([1, 2, 3]))
+        let initial = HistoryRepository(directory: directory)
+        _ = try initial.load()
+        initial.save([pinned]) { _ in }
+        try initial.flush()
+        let original = try Data(contentsOf: historyURL)
+        let name = try XCTUnwrap(files.contentsOfDirectory(atPath: payloads.path).first)
+
+        // The attachment is intact, but its parent cannot be traversed.
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: payloads.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: payloads.path) }
+        try XCTSkipIf(
+            files.isReadableFile(atPath: payloads.appendingPathComponent(name).path),
+            "This process can bypass directory permissions")
+        let repository = HistoryRepository(directory: directory)
+        XCTAssertThrowsError(try repository.load())
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: payloads.path)
+
+        // Restoring permissions must not let a failed load overwrite the previous history.
+        repository.save([fixtureItem("new entry")]) { _ in }
+        XCTAssertThrowsError(try repository.flush())
+        XCTAssertEqual(try Data(contentsOf: historyURL), original)
+        let restored = try XCTUnwrap(HistoryRepository(directory: directory).load().first)
+        XCTAssertEqual(restored.id, pinned.id)
+        XCTAssertEqual(try restored.payloadData(for: "image"), pinned.imageData)
     }
 
     func testMissingPayloadFileOnlyDropsAffectedContent() throws {

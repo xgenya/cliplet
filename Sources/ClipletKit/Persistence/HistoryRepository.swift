@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 protocol HistoryPersistence: AnyObject {
@@ -99,19 +100,10 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
                 items = try items.compactMap { item in
                     var item = item
                     item.payloadDirectory = payloadDirectory
-                    // A payload file that no longer exists cannot be recovered; drop only
-                    // that reference. Unreadable or invalid references still block writes.
-                    for (key, name) in item.payloadReferences ?? [:]
-                    where Self.isPayloadName(name)
-                        && !FileManager.default.fileExists(atPath: payloadDirectory.appendingPathComponent(name).path)
-                    {
-                        item.payloadReferences?[key] = nil
-                    }
-                    if item.payloadReferences?.isEmpty == true { item.payloadReferences = nil }
+                    item.payloadReferences = try validatedReferences(item.payloadReferences, droppingMissing: true)
                     if item.kind == .image, item.imageData == nil, item.payloadReferences?["image"] == nil {
                         return nil
                     }
-                    try validatePayloads(item)
                     return item
                 }
                 canWrite = true
@@ -180,7 +172,7 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
                 if let data {
                     let name = ClipboardItem.hash(parts: [data]) + ".payload"
                     let url = payloadDirectory.appendingPathComponent(name)
-                    if !manager.fileExists(atPath: url.path) {
+                    if try !Self.payloadExists(at: url) {
                         try writeData(data, url)
                         try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
                     }
@@ -190,9 +182,8 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
             item.imageData = nil
             item.rtfData = nil
             item.htmlData = nil
-            item.payloadReferences = references.isEmpty ? nil : references
+            item.payloadReferences = try validatedReferences(references, droppingMissing: false)
             item.payloadDirectory = payloadDirectory
-            try validatePayloads(item)
             return item
         }
         let data = try JSONEncoder().encode(Document(version: 1, items: stored))
@@ -208,15 +199,27 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
         return stored
     }
 
-    private func validatePayloads(_ item: ClipboardItem) throws {
-        for (key, name) in item.payloadReferences ?? [:] {
+    private func validatedReferences(_ references: [String: String]?, droppingMissing: Bool) throws -> [String: String]?
+    {
+        var valid = references ?? [:]
+        for (key, name) in valid {
             guard ["image", "rtf", "html"].contains(key), Self.isPayloadName(name) else {
                 throw HistoryStorageError.invalidPayload
             }
-            guard FileManager.default.isReadableFile(atPath: payloadDirectory.appendingPathComponent(name).path) else {
-                throw HistoryStorageError.missingPayload
+            if try !Self.payloadExists(at: payloadDirectory.appendingPathComponent(name)) {
+                guard droppingMissing else { throw HistoryStorageError.missingPayload }
+                valid[key] = nil
             }
         }
+        return valid.isEmpty ? nil : valid
+    }
+
+    // fileExists also returns false when a parent directory cannot be traversed.
+    // Only ENOENT permits dropping a reference on load or creating a new attachment.
+    private static func payloadExists(at url: URL) throws -> Bool {
+        if access(url.path, R_OK) == 0 { return true }
+        guard errno == ENOENT else { throw HistoryStorageError.missingPayload }
+        return false
     }
 
     static func isPayloadName(_ name: String) -> Bool {
