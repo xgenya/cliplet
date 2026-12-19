@@ -4,10 +4,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_macos_14_smoke:
+        description: Run the minimum-version smoke test on a self-hosted macOS 14 Mac (default branch only)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: macos-ci-${{ github.workflow }}-${{ github.ref }}
+  group: macos-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   test-and-package:
@@ -15,7 +20,15 @@ jobs:
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      EXPECTED_MACOS_MAJOR: '15'
     steps:
+      - &verify_runtime
+        name: Verify macOS version and Apple Silicon architecture
+        run: |
+          version="$(sw_vers -productVersion)"
+          echo "macOS $version ($(uname -m))"
+          test "${version%%.*}" = "$EXPECTED_MACOS_MAJOR"
+          test "$(uname -m)" = arm64
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -53,13 +66,14 @@ jobs:
           name: quality-reports
           path: build/reports/
           retention-days: 14
-  minimum-os-smoke:
+  hosted-smoke:
     needs: test-and-package
-    # GitHub plans to retire this image in November 2026; replace with a macOS 14
-    # self-hosted runtime runner before then if macOS 14 remains supported.
-    runs-on: macos-14
+    runs-on: macos-26
     timeout-minutes: 10
-    steps:
+    env:
+      EXPECTED_MACOS_MAJOR: '26'
+    steps: &smoke_steps
+      - *verify_runtime
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -67,8 +81,18 @@ jobs:
         with:
           name: cliplet-app
           path: build
-      - name: Run packaged application on minimum macOS
+      - name: Run relocated application
         run: |
           ditto -x -k build/Cliplet-ci.zip build/relocated
           codesign --verify --deep --strict build/relocated/Cliplet.app
           python3 scripts/smoke-app.py build/relocated/Cliplet.app
+  minimum-os-smoke:
+    needs: test-and-package
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.run_macos_14_smoke &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: [self-hosted, macOS, ARM64, cliplet-macos-14]
+    timeout-minutes: 10
+    env:
+      EXPECTED_MACOS_MAJOR: '14'
+    steps: *smoke_steps

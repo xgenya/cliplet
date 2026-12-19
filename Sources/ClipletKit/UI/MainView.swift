@@ -223,7 +223,7 @@ struct MainView: View {
                             .padding()
                             .accessibilityLabel(item.customName ?? L10n.tr("Clipboard image"))
                     case .color:
-                        ColorPreview(value: item.text ?? "")
+                        ColorPreview(value: item.text?.normalizedForClipboard ?? "")
                     case .file:
                         FilePreview(urls: item.fileURLs)
                     default:
@@ -339,7 +339,7 @@ struct MainView: View {
         } label: {
             Label(L10n.tr("Copy to Clipboard"), systemImage: "doc.on.doc")
         }
-        if item.kind == .link {
+        if item.linkURL != nil {
             Button {
                 open(item)
             } label: {
@@ -391,7 +391,7 @@ struct MainView: View {
                 id: "copy", title: L10n.tr("Copy to Clipboard"), symbol: "clipboard",
                 keys: ["⌘", "↵"], key: .return, modifiers: .command, group: 0, perform: { onCopy(item) }),
         ]
-        if item.kind == .link || item.kind == .file {
+        if item.linkURL != nil || item.kind == .file {
             actions.append(
                 .init(
                     id: "open", title: L10n.tr(item.kind == .file ? "Show in Finder" : "Open Link"),
@@ -423,7 +423,7 @@ struct MainView: View {
     }
 
     private func open(_ item: ClipboardItem) {
-        if item.kind == .link, let text = item.text, let url = URL(string: text) {
+        if let url = item.linkURL {
             NSWorkspace.shared.open(url)
         } else if item.kind == .file, let url = item.fileURLs.first {
             NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -494,19 +494,10 @@ private extension View {
 
 private extension Color {
     init?(hex: String) {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        guard [3, 6, 8].contains(cleaned.count), let value = UInt64(cleaned, radix: 16) else { return nil }
-        let r, g, b, a: Double
-        if cleaned.count == 3 {
-            r = Double((value >> 8) & 0xF) / 15; g = Double((value >> 4) & 0xF) / 15
-            b = Double(value & 0xF) / 15; a = 1
-        } else {
-            r = Double((value >> (cleaned.count == 8 ? 24 : 16)) & 0xFF) / 255
-            g = Double((value >> (cleaned.count == 8 ? 16 : 8)) & 0xFF) / 255
-            b = Double((value >> (cleaned.count == 8 ? 8 : 0)) & 0xFF) / 255
-            a = cleaned.count == 8 ? Double(value & 0xFF) / 255 : 1
-        }
-        self.init(red: r, green: g, blue: b, opacity: a)
+        guard let rgba = hex.normalizedForClipboard.hexColorRGBA else { return nil }
+        self.init(
+            red: Double(rgba >> 24) / 255, green: Double((rgba >> 16) & 0xff) / 255,
+            blue: Double((rgba >> 8) & 0xff) / 255, opacity: Double(rgba & 0xff) / 255)
     }
 }
 

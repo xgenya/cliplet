@@ -80,10 +80,14 @@ final class ClipboardMonitorTests: XCTestCase {
         monitor.poll()
         XCTAssertTrue(store.items.isEmpty)
         source = "test.allowed"
+        // Finish the app switch before copying so only the privacy marker can reject this copy.
+        monitor.poll(activating: ClipboardSource(bundleIdentifier: source, name: "Test"))
         pasteboard.clearContents()
         pasteboard.setString("concealed", forType: .string)
         pasteboard.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        pasteboard.beforeRead = { _, _ in XCTFail("Read a concealed payload") }
         monitor.poll()
+        pasteboard.beforeRead = nil
         XCTAssertTrue(store.items.isEmpty)
         settings.isPaused = true
         pasteboard.clearContents()
@@ -92,6 +96,10 @@ final class ClipboardMonitorTests: XCTestCase {
         settings.isPaused = false
         monitor.poll()
         XCTAssertTrue(store.items.isEmpty)
+        pasteboard.clearContents()
+        pasteboard.setString("ordinary", forType: .string)
+        monitor.poll()
+        XCTAssertEqual(store.items.compactMap(\.text), ["ordinary"])
     }
 
     @MainActor
@@ -213,15 +221,15 @@ final class ClipboardMonitorTests: XCTestCase {
         let pasteboard = MemoryClipboard()
         let paste = PasteService(settings: settings, pasteboard: pasteboard, isTrusted: { false })
         var outcomes: [PasteOutcome] = []
-        paste.paste(fixtureItem("needs permission"), into: .current) { outcomes.append($0) }
+        paste.paste(fixtureItem("needs permission"), into: NSRunningApplication.current) { outcomes.append($0) }
         XCTAssertEqual(outcomes, [.needsAccessibility])
         XCTAssertEqual(pasteboard.string(forType: .string), "needs permission")
 
         settings.pasteAutomatically = false
-        paste.paste(fixtureItem("copy only"), into: .current) { outcomes.append($0) }
+        paste.paste(fixtureItem("copy only"), into: NSRunningApplication.current) { outcomes.append($0) }
         var broken = fixtureItem()
         broken.payloadReferences = ["rtf": "invalid-reference"]
-        paste.paste(broken, into: .current) { outcomes.append($0) }
+        paste.paste(broken, into: NSRunningApplication.current) { outcomes.append($0) }
         XCTAssertEqual(outcomes, [.needsAccessibility, .copied, .failed])
         XCTAssertEqual(pasteboard.string(forType: .string), "copy only")
     }

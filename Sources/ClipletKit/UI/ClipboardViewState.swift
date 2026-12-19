@@ -19,7 +19,7 @@ final class ClipboardViewState: ObservableObject {
 
     init(store: ClipboardStore) {
         self.store = store
-        subscription = store.$items.sink { [weak self] items in self?.refresh(items) }
+        subscription = store.$items.sink { [weak self] items in self?.refresh(items, keepingPosition: true) }
         calendarSubscription = NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 guard let self else { return }
@@ -59,12 +59,18 @@ final class ClipboardViewState: ObservableObject {
         filter = options[(index + 1) % options.count]
     }
 
-    private func refresh(_ items: [ClipboardItem]) {
+    private func refresh(_ items: [ClipboardItem], keepingPosition: Bool = false) {
+        let previousIndex = keepingPosition ? selectedID.flatMap { itemIndices[$0] } : nil
         visibleItems = HistoryPolicy.matching(items, query: query, kind: filter)
         itemIndices = Dictionary(
             visibleItems.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         listRows = HistoryListRow.make(visibleItems)
-        selectFirstIfNeeded()
+        if let previousIndex, let selectedID, itemIndices[selectedID] == nil {
+            // Deleting a row selects its successor, or the previous row at the end of the list.
+            self.selectedID = visibleItems.prefix(previousIndex + 1).last?.id
+        } else {
+            selectFirstIfNeeded()
+        }
         if visibleItems.isEmpty { showActions = false }
     }
 }

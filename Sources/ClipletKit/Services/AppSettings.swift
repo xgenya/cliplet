@@ -60,11 +60,11 @@ final class AppSettings: ObservableObject {
     }
     @Published private(set) var hotkeyRegistrationSucceeded = true
     @Published private(set) var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
+    private(set) var excludedBundleIDs: Set<String>
     @Published var excludedBundleIDsText: String {
         didSet {
-            let values = excludedBundleIDsText.split(whereSeparator: { $0 == "\n" || $0 == "," }).map {
-                $0.trimmingCharacters(in: .whitespaces)
-            }.filter { !$0.isEmpty }
+            let values = Self.parseExclusions(excludedBundleIDsText)
+            excludedBundleIDs = Set(values)
             defaults.set(values, forKey: Key.excludedBundleIDs)
         }
     }
@@ -105,14 +105,15 @@ final class AppSettings: ObservableObject {
             keyEquivalent: defaults.string(forKey: Key.hotkeyKeyEquivalent) ?? GlobalHotkey.defaultValue.keyEquivalent,
             keyDisplay: defaults.string(forKey: Key.hotkeyKeyDisplay) ?? GlobalHotkey.defaultValue.keyDisplay
         )
-        excludedBundleIDsText = (defaults.stringArray(forKey: Key.excludedBundleIDs) ?? []).joined(separator: "\n")
+        let exclusions = (defaults.stringArray(forKey: Key.excludedBundleIDs) ?? []).joined(separator: "\n")
+        excludedBundleIDsText = exclusions
+        excludedBundleIDs = Set(Self.parseExclusions(exclusions))
     }
 
-    var excludedBundleIDs: Set<String> {
-        Set(
-            excludedBundleIDsText.split(whereSeparator: { $0 == "\n" || $0 == "," }).map {
-                String($0).trimmingCharacters(in: .whitespaces)
-            })
+    private static func parseExclusions(_ text: String) -> [String] {
+        text.split(whereSeparator: { $0.isNewline || $0 == "," })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

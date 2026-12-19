@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var localKeyMonitor: Any?
     private var storageSubscription: AnyCancellable?
     private var languageSubscription: AnyCancellable?
+    private var pauseSubscription: AnyCancellable?
     private var hotkeySubscription: AnyCancellable?
     private var revertedHotkey: GlobalHotkey?
     private var hasShownAccessibilityHint = false
@@ -39,7 +40,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { [weak self] notification in
             let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            Task { @MainActor in self?.rememberExternalApplication(application) }
+            MainActor.assumeIsolated {
+                guard let self, !self.isTerminating else { return }
+                self.rememberExternalApplication(application)
+                if !UIPreview.enabled {
+                    self.monitor.poll(
+                        activating: ClipboardSource(
+                            bundleIdentifier: application?.bundleIdentifier, name: application?.localizedName))
+                }
+            }
         }
         buildMainMenu()
         buildStatusItem()
@@ -161,11 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openItem.keyEquivalentModifierMask = settings.globalHotkey.appKitModifiers
         openItem.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
         menu.addItem(NSMenuItem.separator())
-        let pause = NSMenuItem(
-            title: L10n.tr(settings.isPaused ? "Resume Recording" : "Pause Recording"), action: #selector(togglePause),
-            keyEquivalent: "")
+        let pause = NSMenuItem(title: "", action: #selector(togglePause), keyEquivalent: "")
+        pause.target = self
         pause.image = NSImage(systemSymbolName: "pause.circle", accessibilityDescription: nil)
-        pause.state = settings.isPaused ? .on : .off
+        pauseSubscription = Self.bindPauseMenuItem(pause, to: settings)
         menu.addItem(pause)
         let settingsItem = menu.addItem(
             withTitle: L10n.tr("Settings…"), action: #selector(openSettings), keyEquivalent: ",")
@@ -243,11 +251,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openFromMenu() { showPanel() }
 
-    @objc private func togglePause(_ sender: NSMenuItem) {
-        settings.isPaused.toggle()
-        sender.state = settings.isPaused ? .on : .off
-        sender.title = L10n.tr(settings.isPaused ? "Resume Recording" : "Pause Recording")
+    static func bindPauseMenuItem(_ item: NSMenuItem, to settings: AppSettings) -> AnyCancellable {
+        settings.$isPaused.combineLatest(settings.$language).sink { [weak item] paused, language in
+            item?.state = paused ? .on : .off
+            item?.title = L10n.tr(paused ? "Resume Recording" : "Pause Recording", language: language)
+        }
     }
+
+    @objc private func togglePause() { settings.isPaused.toggle() }
 
     @objc private func openSettings() { showSettings() }
 
@@ -262,6 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showPanel() {
+        // Capture a copy made just before the shortcut while its source is still frontmost.
+        if !UIPreview.enabled, !isTerminating { monitor.poll() }
         rememberExternalApplication(NSWorkspace.shared.frontmostApplication)
         if panel == nil { panel = makePanel() }
         guard let panel else { return }
@@ -418,65 +431,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        guard panel?.isKeyWindow == true else { return false }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if event.keyCode == 53 {
+        guard let panel, panel.isKeyWindow else { return false }
+        switch PanelKeyCommand.resolve(event, responder: panel.firstResponder, showingActions: viewState.showActions) {
+        case .passThrough: return false
+        case .ignore: return true
+        case .dismiss:
             if viewState.showActions { viewState.showActions = false } else { closePanel() }
-            return true
-        }
-        if viewState.showActions {
-            if flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "k" {
-                viewState.showActions = false
-                return true
+        case .move(let offset): viewState.select(offset: offset)
+        case .paste:
+            if let item = viewState.selectedItem { paste(item) }
+        case .copy:
+            if let item = viewState.selectedItem { copy(item) }
+        case .pin:
+            guard let item = viewState.selectedItem else { return false }
+            store.togglePin(item.id)
+        case .delete:
+            guard let item = viewState.selectedItem else { return false }
+            store.delete(item.id)
+        case .open:
+            guard let item = viewState.selectedItem else { return false }
+            open(item)
+        case .rename:
+            guard let item = viewState.selectedItem else { return false }
+            rename(item)
+        case .settings: showSettings()
+        case .actions: viewState.toggleActions()
+        case .filter: viewState.cycleFilter()
+        case .focusSearch:
+            // Pass the first character on to the newly focused field, including through the input method.
+            if !(panel.firstResponder is NSText), let field = editableTextField(in: panel.contentView) {
+                panel.makeFirstResponder(field)
             }
-            // The focused action search owns arrows/Return and the menu's buttons
-            // own their shortcuts. Never navigate or paste a history item here.
             return false
         }
-        if event.keyCode == 125 { viewState.select(offset: 1); return true }
-        if event.keyCode == 126 { viewState.select(offset: -1); return true }
-        if event.keyCode == 36 || event.keyCode == 76 {
-            if let item = viewState.selectedItem {
-                flags.contains(.command) ? copy(item) : paste(item)
-            }
-            return true
-        }
-        if flags.contains(.command), event.charactersIgnoringModifiers == ".", let id = viewState.selectedItem?.id {
-            store.togglePin(id); return true
-        }
-        if flags.contains(.control), event.charactersIgnoringModifiers?.lowercased() == "x",
-            let id = viewState.selectedItem?.id
-        {
-            store.delete(id); return true
-        }
-        if flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "o",
-            let item = viewState.selectedItem
-        {
-            open(item); return true
-        }
-        if flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "e",
-            let item = viewState.selectedItem
-        {
-            rename(item); return true
-        }
-        if flags.contains(.command), event.charactersIgnoringModifiers == "," { showSettings(); return true }
-        if flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "k" {
-            viewState.toggleActions(); return true
-        }
-        if flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "p" {
-            viewState.cycleFilter(); return true
-        }
-        // The search field is not focused on open; the first typed character focuses it
-        // and is then delivered to it, including through the input method.
-        if flags.isDisjoint(with: [.command, .control, .function]),
-            let scalar = event.characters?.unicodeScalars.first,
-            !CharacterSet.controlCharacters.contains(scalar),
-            let panel, !(panel.firstResponder is NSText),
-            let field = editableTextField(in: panel.contentView)
-        {
-            panel.makeFirstResponder(field)
-        }
-        return false
+        return true
     }
 
     private func editableTextField(in view: NSView?) -> NSTextField? {
@@ -486,7 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func open(_ item: ClipboardItem) {
-        if item.kind == .link, let text = item.text, let url = URL(string: text) {
+        if let url = item.linkURL {
             NSWorkspace.shared.open(url)
         } else if item.kind == .file, let url = item.fileURLs.first {
             NSWorkspace.shared.activateFileViewerSelecting([url])

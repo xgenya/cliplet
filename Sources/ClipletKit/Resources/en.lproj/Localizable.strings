@@ -23,7 +23,7 @@
 "Clear Unpinned History…" = "Clear Unpinned History…";
 "Clipboard" = "Clipboard";
 "Clipboard History" = "Clipboard History";
-"Clipboard changes from these bundle identifiers are never recorded. Enter one identifier per line." = "Clipboard changes from these bundle identifiers are never recorded. Enter one identifier per line.";
+"Enter one app bundle identifier per line." = "Enter one app bundle identifier per line.";
 "Clipboard history active" = "Clipboard history active";
 "Clipboard history paused" = "Clipboard history paused";
 "Clipboard history stays on this Mac. The app does not upload clipboard content or analytics." = "Clipboard history stays on this Mac. The app does not upload clipboard content or analytics.";
@@ -128,7 +128,7 @@
 "Remove Exclusion" = "Remove Exclusion";
 "Add Application…" = "Add Application…";
 "Add" = "Add";
-"Clipboard content from these apps is never recorded." = "Clipboard content from these apps is never recorded.";
+"Cliplet skips copies from these apps based on the active window. Pause recording for sensitive work." = "Cliplet skips copies from these apps based on the active window. Pause recording for sensitive work.";
 "Advanced" = "Advanced";
 "On-device Storage" = "On-device Storage";
 "No Analytics" = "No Analytics";

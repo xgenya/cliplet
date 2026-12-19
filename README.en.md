@@ -140,7 +140,9 @@ Except for the global shortcut, these shortcuts apply within the history window.
 
 Cliplet does not upload clipboard content or provide cloud sync. Text and QR code recognition runs entirely on your device.
 
-Apple Passwords, Keychain Access, 1Password, Bitwarden, and LastPass are excluded by default. Cliplet also skips clipboard data carrying supported sensitive-type markers. You can add excluded apps in settings or pause recording at any time. Exclusion rules cannot identify every piece of sensitive content.
+Apple Passwords, Keychain Access, 1Password, Bitwarden, and LastPass are excluded by default. Cliplet also skips clipboard data carrying supported sensitive-type markers. You can add excluded apps in settings.
+
+Cliplet estimates the source from the foreground app. When you switch apps, it may skip a copy if either app is excluded or the source is unclear. Background apps can still write to the clipboard, so pause recording when handling sensitive information.
 
 The production app stores history metadata and attachments at:
 
@@ -150,7 +152,7 @@ The production app stores history metadata and attachments at:
 
 **History files are not separately encrypted.** Configure retention and entry limits to suit your needs, and delete content you do not want to keep.
 
-When upgrading from an older version, Cliplet attempts to migrate data from `~/Library/Application Support/ClipboardNative/`. If migration fails, it continues using the old directory.
+When upgrading, Cliplet attempts to migrate data from `~/Library/Application Support/ClipboardNative/`. If existing history in the new directory is inaccessible, Cliplet reports the error and blocks writes to protect that history and avoid saving new entries in the old directory.
 
 ## Development
 
@@ -197,7 +199,9 @@ Tests/            # Regression and performance tests
 scripts/          # Build, packaging, and validation scripts
 ```
 
-CI runs formatting checks, regression tests, arm64 app packaging, and performance tests. It also checks that the packaged app launches on macOS 14.
+CI runs formatting checks, regression tests, arm64 packaging, a launch check and performance tests on macOS 15. A macOS 26 job also verifies that the archived app launches after extraction.
+
+To verify the minimum supported version, manually run **macOS CI** on the default branch with `run_macos_14_smoke` selected. This check needs a self-hosted Apple Silicon Mac running macOS 14 with a logged-in desktop session, Python 3 and the labels `self-hosted`, `macOS`, `ARM64` and `cliplet-macos-14`.
 
 ## Contributing
 

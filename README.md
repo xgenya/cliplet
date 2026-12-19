@@ -140,7 +140,9 @@ open build/Cliplet.app
 
 Cliplet 不上传剪贴板内容，不提供云同步。图片文字与二维码识别均在设备上完成。
 
-默认排除 Apple Passwords、钥匙串访问、1Password、Bitwarden 和 LastPass，并跳过带受支持敏感类型标记的剪贴板数据。你可以在设置中添加排除应用，也可以随时暂停记录。排除规则无法识别所有敏感内容。
+默认排除 Apple Passwords、钥匙串访问、1Password、Bitwarden 和 LastPass，并跳过带受支持敏感类型标记的剪贴板数据。可以在设置中添加排除应用。
+
+Cliplet 根据前台应用推断复制来源。切换应用时，如果涉及排除的应用或无法判断来源，可能跳过一次复制。后台应用写入的内容仍可能被误判，处理敏感信息时建议暂停记录。
 
 正式版历史元数据和附件保存在：
 
@@ -150,7 +152,7 @@ Cliplet 不上传剪贴板内容，不提供云同步。图片文字与二维码
 
 **历史文件未单独加密。** 请根据需要设置保留期限和数量上限，及时删除不应保留的内容。
 
-从旧版升级时，应用会尝试迁移 `~/Library/Application Support/ClipboardNative/` 中的数据；迁移失败时继续使用旧目录。
+从旧版升级时，应用会尝试迁移 `~/Library/Application Support/ClipboardNative/` 中的数据。如果新目录已有历史但暂时无法读取，应用会提示错误并停止写入，以免覆盖历史或将新记录写入旧目录。
 
 ## 开发
 
@@ -197,7 +199,9 @@ Tests/            # 回归与性能测试
 scripts/          # 构建、打包与检查脚本
 ```
 
-CI 执行格式检查、回归测试、arm64 应用打包和性能测试，并在 macOS 14 上检查打包产物能否启动。
+CI 在 macOS 15 上执行格式检查、回归测试、arm64 应用打包、启动检查和性能测试，并在 macOS 26 上验证归档产物解压后能否启动。
+
+要验证最低支持版本，在默认分支手动运行 **macOS CI** 并勾选 `run_macos_14_smoke`。这项检查需要一台已登录图形会话、安装了 Python 3 的自托管 macOS 14 Apple Silicon Mac，运行器标签为 `self-hosted`、`macOS`、`ARM64` 和 `cliplet-macos-14`。
 
 ## 参与贡献
 

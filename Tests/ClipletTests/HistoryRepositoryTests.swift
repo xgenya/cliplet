@@ -43,6 +43,26 @@ final class HistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: legacy.appendingPathComponent("history.json")), Data("legacy".utf8))
     }
 
+    func testInaccessibleDestinationDoesNotSwitchToLegacyHistory() throws {
+        let files = FileManager.default
+        let legacy = directory.appendingPathComponent(
+            AppEnvironment.production.legacyDataDirectoryName, isDirectory: true)
+        let destination = directory.appendingPathComponent(
+            AppEnvironment.production.dataDirectoryName, isDirectory: true)
+        for folder in [legacy, destination] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONEncoder().encode([fixtureItem()]).write(to: folder.appendingPathComponent("history.json"))
+        }
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destination.path) }
+        try XCTSkipIf(
+            files.isReadableFile(atPath: destination.appendingPathComponent("history.json").path),
+            "This process can bypass directory permissions")
+        let selected = HistoryRepository.directory(in: directory, environment: .production)
+        XCTAssertEqual(selected, destination)
+        XCTAssertThrowsError(try HistoryRepository(directory: selected).load())
+    }
+
     func testFlushCommitsLatestSnapshotWithoutWaitingForDebounce() throws {
         let repository = HistoryRepository(directory: directory, debounce: 60)
         XCTAssertTrue(try repository.load().isEmpty)
@@ -135,6 +155,98 @@ final class HistoryRepositoryTests: XCTestCase {
         repository.save([]) { _ in }
         XCTAssertThrowsError(try repository.flush())
         XCTAssertEqual(try Data(contentsOf: historyURL), original)
+    }
+
+    func testInlineDataRepairsTruncatedOrChangedAttachmentsAndReusesValidCopies() throws {
+        let files = FileManager.default
+        let image = Data([1, 2, 3])
+        let item = fixtureItem(image: image)
+        let payloads = directory.appendingPathComponent("Payloads", isDirectory: true)
+        let url = payloads.appendingPathComponent(item.contentHash + ".payload")
+        try files.createDirectory(at: payloads, withIntermediateDirectories: true)
+        try Data().write(to: url)
+        try JSONEncoder().encode([item]).write(to: historyURL)
+        let repository = HistoryRepository(directory: directory)
+        XCTAssertEqual(try repository.load().first?.payloadData(for: "image"), image)
+
+        try Data([9, 8, 7]).write(to: url)
+        repository.save([item]) { _ in }
+        try repository.flush()
+        XCTAssertEqual(try Data(contentsOf: url), image)
+
+        let sentinel = Date(timeIntervalSince1970: 1_000)
+        try files.setAttributes([.modificationDate: sentinel], ofItemAtPath: url.path)
+        repository.save([item]) { _ in }
+        try repository.flush()
+        XCTAssertEqual(try files.attributesOfItem(atPath: url.path)[.modificationDate] as? Date, sentinel)
+    }
+
+    func testMissingFilesAfterLoadOnlyDiscardAffectedContentOnSave() throws {
+        let repository = HistoryRepository(directory: directory)
+        var text = fixtureItem("keep the plain text")
+        text.rtfData = Data([4])
+        text.htmlData = Data([5])
+        _ = try repository.load()
+        repository.save([text, fixtureItem(image: Data([6]))]) { _ in }
+        try repository.flush()
+        let loaded = try repository.load()
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("Payloads"))
+        var newEntry = fixtureItem("added after load")
+        // A later item can restore a shared attachment before older references are pruned.
+        newEntry.htmlData = text.htmlData
+        repository.save(loaded + [newEntry]) { _ in }
+        try repository.flush()
+        let restored = try HistoryRepository(directory: directory).load()
+        XCTAssertEqual(restored.map(\.id), [text.id, newEntry.id])
+        XCTAssertNil(restored.first?.payloadReferences?["rtf"])
+        XCTAssertEqual(try restored.first?.payloadData(for: "html"), text.htmlData)
+    }
+
+    func testPayloadPermissionLossAfterLoadPreservesHistoryUntilRetry() throws {
+        let files = FileManager.default
+        let repository = HistoryRepository(directory: directory)
+        _ = try repository.load()
+        let pinned = fixtureItem(pinned: true, image: Data([7]))
+        repository.save([pinned]) { _ in }
+        try repository.flush()
+        let original = try Data(contentsOf: historyURL)
+        let item = try XCTUnwrap(repository.load().first)
+        let name = try XCTUnwrap(item.payloadReferences?["image"])
+        let url = directory.appendingPathComponent("Payloads/\(name)")
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
+        try XCTSkipIf(files.isReadableFile(atPath: url.path), "This process can bypass file permissions")
+
+        let text = fixtureItem()
+        repository.save([item, text]) { _ in }
+        XCTAssertThrowsError(try repository.flush())
+        XCTAssertEqual(try Data(contentsOf: historyURL), original)
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try repository.flush()
+        XCTAssertEqual(try repository.load().map(\.id), [pinned.id, text.id])
+    }
+
+    func testFailedPayloadCleanupDoesNotInvalidateCommitAndRetriesOnNextSave() throws {
+        let files = FileManager.default
+        let repository = HistoryRepository(directory: directory)
+        _ = try repository.load()
+        repository.save([fixtureItem(image: Data([42]))]) { _ in }
+        try repository.flush()
+        let payloads = directory.appendingPathComponent("Payloads", isDirectory: true)
+        try files.setAttributes([.posixPermissions: 0o300], ofItemAtPath: payloads.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: payloads.path) }
+        try XCTSkipIf(
+            (try? files.contentsOfDirectory(atPath: payloads.path)) != nil,
+            "This process can bypass directory permissions")
+        let text = fixtureItem("committed")
+        repository.save([text]) { _ in }
+        try repository.flush()
+        XCTAssertEqual(try HistoryRepository(directory: directory).load().map(\.id), [text.id])
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: payloads.path)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: payloads.path).count, 1)
+        repository.save([text]) { _ in }
+        try repository.flush()
+        XCTAssertTrue(try files.contentsOfDirectory(atPath: payloads.path).isEmpty)
     }
 
     func testMetadataEditsReusePayloadAndCleanupRespectsSharedReferences() throws {

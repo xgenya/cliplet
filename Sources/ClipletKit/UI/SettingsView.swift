@@ -651,14 +651,18 @@ private struct PrivacySettingsPane: View {
             } header: {
                 Text(L10n.tr("Disabled Applications"))
             } footer: {
-                Text(L10n.tr("Clipboard content from these apps is never recorded."))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(
+                    L10n.tr(
+                        "Cliplet skips copies from these apps based on the active window. Pause recording for sensitive work."
+                    )
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section {
                 DisclosureGroup(L10n.tr("Advanced")) {
                     Text(
                         L10n.tr(
-                            "Clipboard changes from these bundle identifiers are never recorded. Enter one identifier per line."
+                            "Enter one app bundle identifier per line."
                         )
                     )
                     .font(.caption).foregroundStyle(.secondary)

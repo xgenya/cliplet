@@ -14,6 +14,49 @@ final class ClipletTests: XCTestCase {
         XCTAssertEqual("  hello\r\nworld  ".normalizedForClipboard, "hello\nworld")
     }
 
+    func testWebLinkWithEmailQueryOpensWithoutChangingCopiedText() {
+        let url = "https://example.test/?contact=user@example.test"
+        let raw = " \(url)\r\n"
+        var item = fixtureItem(raw)
+        item.kind = raw.detectedClipboardKind
+        XCTAssertEqual(item.kind, .link)
+        XCTAssertEqual(item.linkURL?.absoluteString, url)
+        XCTAssertEqual(item.text, raw)
+        item.kind = .email
+        XCTAssertEqual(item.linkURL?.absoluteString, url)
+        item.text = "user@example.test"
+        XCTAssertNil(item.linkURL)
+        XCTAssertEqual("https://".detectedClipboardKind, .text)
+    }
+
+    func testColorClassificationMatchesPreview() {
+        let cases: [(String, UInt32)] = [
+            (" #abc\n", 0xaabbccff), ("#1234", 0x11223344), ("#DEadBE", 0xdeadbeff), ("#01234567", 0x01234567),
+        ]
+        for (text, expected) in cases {
+            XCTAssertEqual(text.detectedClipboardKind, .color)
+            XCTAssertEqual(text.normalizedForClipboard.hexColorRGBA, expected)
+        }
+        for text in ["#12", "#12345", "#1234567", "#12345x", "#+12"] {
+            XCTAssertEqual(text.detectedClipboardKind, .text)
+            XCTAssertNil(text.hexColorRGBA)
+        }
+    }
+
+    @MainActor
+    func testExclusionsHandleMixedNewlinesAndPersistSeparateIdentifiers() throws {
+        let suite = "Cliplet.Tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["test.one\r\ntest.two"], forKey: "excludedBundleIDs")
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.excludedBundleIDs, ["test.one", "test.two"])
+        settings.excludedBundleIDsText = " test.one\r\ntest.two\rtest.three, test.four\n \n"
+        let expected = ["test.one", "test.two", "test.three", "test.four"]
+        XCTAssertEqual(defaults.stringArray(forKey: "excludedBundleIDs"), expected)
+        XCTAssertEqual(AppSettings(defaults: defaults).excludedBundleIDs, Set(expected))
+    }
+
     func testHashIsStableAndSensitiveToContent() {
         let one = ClipboardItem.hash(parts: [Data("one".utf8)])
         XCTAssertEqual(one, ClipboardItem.hash(parts: [Data("one".utf8)]))

@@ -23,7 +23,7 @@
 "Clear Unpinned History…" = "清空未置顶记录…";
 "Clipboard" = "剪贴板";
 "Clipboard History" = "剪贴板历史";
-"Clipboard changes from these bundle identifiers are never recorded. Enter one identifier per line." = "不记录以下应用的剪贴板内容，每行输入一个应用标识符。";
+"Enter one app bundle identifier per line." = "每行输入一个要排除的应用标识符。";
 "Clipboard history active" = "正在记录剪贴板历史";
 "Clipboard history paused" = "剪贴板记录已暂停";
 "Clipboard history stays on this Mac. The app does not upload clipboard content or analytics." = "剪贴板历史仅保存在此 Mac 上，不上传剪贴板内容或分析数据。";
@@ -128,7 +128,7 @@
 "Remove Exclusion" = "移除排除项";
 "Add Application…" = "添加应用…";
 "Add" = "添加";
-"Clipboard content from these apps is never recorded." = "不会记录以下应用中的剪贴板内容。";
+"Cliplet skips copies from these apps based on the active window. Pause recording for sensitive work." = "拾片根据前台应用跳过来自列表中应用的复制内容。处理敏感信息时，建议暂停记录。";
 "Advanced" = "高级";
 "On-device Storage" = "仅在本机存储";
 "No Analytics" = "不收集分析数据";

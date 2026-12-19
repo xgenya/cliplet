@@ -7,14 +7,14 @@
 - Isolated development identity, settings and history directory.
 - Strict concurrency checks, formatting checks and MIT license.
 - Frozen historical fixtures, interruption recovery tests and performance measurements.
-- Clean application packaging, relocation smoke test and macOS 14 runtime CI.
+- Clean packaging and launch checks on macOS 15 and 26, with an optional self-hosted check on macOS 14.
 - Manual signed-release workflow with notarization, checksums and symbol archives.
 
 ### Changed
 
 - History saves are serialized and flushed before normal termination.
 - History metadata is versioned; images and rich text are stored as separate payloads.
-- Image recognition runs off the main actor; retention runs independently of capture.
+- Background recognition loads queued images one at a time. Retention runs independently of capture.
 - Application code moved into the `ClipletKit` library target; the package uses the Swift 6 language mode.
 - A missing payload file no longer blocks the whole history; only the affected content is dropped.
 - Without Accessibility permission, pasting copies immediately and explains how to paste or grant access,
@@ -27,6 +27,15 @@
 - An inaccessible attachment directory now stops history loading and protects the saved history from replacement.
 - Resuming recording skips copies made while recording was paused, even between polls.
 - If the clipboard changes during a read, Cliplet checks the new copy's privacy markers on the next poll.
+- Cliplet checks for a pending copy before opening the panel and skips ambiguous copies across app exclusions.
+- Automatic paste cancels if the clipboard changes or the target loses focus before the keystroke.
+- Holding Control-X no longer deletes multiple entries. Deleting an entry selects a nearby result.
+- The panel leaves candidate selection to the input method, and the pause menu tracks changes in Settings.
+- Migration and repeat copies repair damaged attachments when the original data is available.
+- A missing attachment no longer blocks later saves. Cleanup failures are retried separately from saving.
+- An inaccessible current history no longer redirects new entries to the legacy directory.
+- App exclusions accept Windows line endings. Web links with email parameters and short RGBA colors are recognized.
+- Cliplet captures RTF, HTML and URLs without a plain-text copy and falls back to TIFF for invalid PNG data.
 - Prefer Plain Text no longer pastes recognized text in place of an image.
 - Global shortcuts require Command, Option or Control; Shift alone is rejected.
 - Automatic paste uses the V key of the current keyboard layout.

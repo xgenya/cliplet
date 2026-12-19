@@ -5,6 +5,17 @@ protocol ImageRecognizing: Sendable {
     func recognize(_ data: Data) async throws -> String?
 }
 
+extension ImageRecognizing {
+    // Reading a persisted image must not block the main actor.
+    @concurrent
+    func recognizeImage(in item: ClipboardItem) async throws -> String? {
+        try Task.checkCancellation()
+        guard let data = try item.payloadData(for: "image") else { throw HistoryStorageError.missingPayload }
+        try Task.checkCancellation()
+        return try await recognize(data)
+    }
+}
+
 /// Vision work is serialized off the main actor; capture and history insertion do
 /// not wait for recognition. Cancellation is checked before expensive queued work.
 actor ImageRecognitionService: ImageRecognizing {

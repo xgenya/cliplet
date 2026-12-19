@@ -15,23 +15,41 @@ enum PasteOutcome: Equatable {
 }
 
 @MainActor
+protocol PasteTarget: AnyObject {
+    var isTerminated: Bool { get }
+    var isFrontmostForPaste: Bool { get }
+    func activateForPaste()
+}
+
+extension NSRunningApplication: PasteTarget {
+    var isFrontmostForPaste: Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == processIdentifier
+    }
+
+    func activateForPaste() { activate() }
+}
+
+@MainActor
 final class PasteService {
     weak var monitor: ClipboardMonitor?
     private let settings: AppSettings
     private let pasteboard: ClipboardAccess
     private let isTrusted: () -> Bool
+    private let post: (CGEvent) -> Void
 
     init(
         settings: AppSettings = .shared, pasteboard: ClipboardAccess = SystemClipboard(),
-        isTrusted: @escaping () -> Bool = { AXIsProcessTrusted() }
+        isTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
+        post: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
     ) {
         self.settings = settings
         self.pasteboard = pasteboard
         self.isTrusted = isTrusted
+        self.post = post
     }
     private struct PasteRequest {
         let id: UUID
-        let application: NSRunningApplication
+        let application: any PasteTarget
         let clipboardChangeCount: Int
         let completion: (PasteOutcome) -> Void
     }
@@ -53,6 +71,10 @@ final class PasteService {
     }
 
     func write(_ item: ClipboardItem, plainText: Bool = false) -> Bool {
+        writeAndGetChangeCount(item, plainText: plainText) != nil
+    }
+
+    private func writeAndGetChangeCount(_ item: ClipboardItem, plainText: Bool) -> Int? {
         cancelPendingPaste()
         // Read all required payloads before altering the user's clipboard.
         let usePlainText = plainText && item.kind != .image && item.kind != .file && item.text != nil
@@ -63,37 +85,44 @@ final class PasteService {
             imageData = usePlainText ? nil : try item.payloadData(for: "image")
             rtfData = usePlainText ? nil : try item.payloadData(for: "rtf")
             htmlData = usePlainText ? nil : try item.payloadData(for: "html")
-        } catch { return false }
-        let image = imageData.flatMap(NSImage.init(data:))
-        if item.kind == .image, !usePlainText, image == nil { return false }
-        if item.kind != .image, item.kind != .file, item.text == nil { return false }
-        defer { monitor?.ignoreCurrentChange() }
-        pasteboard.clear()
-        if usePlainText, let text = item.text { return pasteboard.writeText(text, rtf: nil, html: nil) }
+        } catch { return nil }
+        let success: Bool
         switch item.kind {
         case .image:
-            guard let image else { return false }
-            return pasteboard.writeImage(image)
+            guard let image = imageData.flatMap(NSImage.init(data:)) else { return nil }
+            pasteboard.clear()
+            success = pasteboard.writeImage(image)
         case .file:
-            return pasteboard.writeFiles(item.fileURLs)
+            guard !item.fileURLs.isEmpty else { return nil }
+            pasteboard.clear()
+            success = pasteboard.writeFiles(item.fileURLs)
         default:
-            guard let text = item.text else { return false }
-            return pasteboard.writeText(text, rtf: rtfData, html: htmlData)
+            guard let text = item.text else { return nil }
+            pasteboard.clear()
+            success = pasteboard.writeText(text, rtf: rtfData, html: htmlData)
         }
+        // Pin the version before any permission checks or focus changes.
+        let changeCount = pasteboard.changeCount
+        monitor?.ignoreChange(changeCount)
+        return success ? changeCount : nil
     }
 
     /// Never waits for permission: an untrusted process returns immediately with the
     /// content on the clipboard, so a later grant cannot trigger an unexpected paste.
     func paste(
-        _ item: ClipboardItem, into application: NSRunningApplication?,
+        _ item: ClipboardItem, into application: (any PasteTarget)?,
         completion: @escaping (PasteOutcome) -> Void
     ) {
         observeSettings()
-        guard write(item, plainText: settings.preferPlainText) else { completion(.failed); return }
+        guard let version = writeAndGetChangeCount(item, plainText: settings.preferPlainText) else {
+            completion(.failed); return
+        }
         guard settings.pasteAutomatically, let application else { completion(.copied); return }
-        guard isTrusted() else { completion(.needsAccessibility); return }
+        let trusted = isTrusted()
+        guard pasteboard.changeCount == version else { completion(.failed); return }
+        guard trusted else { completion(.needsAccessibility); return }
         let request = PasteRequest(
-            id: UUID(), application: application, clipboardChangeCount: pasteboard.changeCount, completion: completion)
+            id: UUID(), application: application, clipboardChangeCount: version, completion: completion)
         activeRequest = request
         performPaste(request)
     }
@@ -123,7 +152,7 @@ final class PasteService {
 
     private func isRequestValid(_ request: PasteRequest) -> Bool {
         activeRequest?.id == request.id && settings.pasteAutomatically
-            && pasteboard.changeCount == request.clipboardChangeCount && !request.application.isTerminated
+            && !request.application.isTerminated && pasteboard.changeCount == request.clipboardChangeCount
     }
 
     private func finish(_ request: PasteRequest, succeeded: Bool) {
@@ -134,17 +163,15 @@ final class PasteService {
 
     private func performPaste(_ request: PasteRequest) {
         guard isRequestValid(request) else { finish(request, succeeded: false); return }
-        request.application.activate()
+        request.application.activateForPaste()
         deliverPaste(request, attempt: 0)
     }
 
     private func deliverPaste(_ request: PasteRequest, attempt: Int) {
         guard isRequestValid(request) else { finish(request, succeeded: false); return }
-        let isFrontmost =
-            NSWorkspace.shared.frontmostApplication?.processIdentifier == request.application.processIdentifier
-        if !isFrontmost {
+        if !request.application.isFrontmostForPaste {
             guard attempt < 12 else { finish(request, succeeded: false); return }
-            request.application.activate()
+            request.application.activateForPaste()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
                 self?.deliverPaste(request, attempt: attempt + 1)
             }
@@ -153,9 +180,9 @@ final class PasteService {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
             guard let self else { return }
-            guard self.isRequestValid(request), self.isTrusted(),
-                NSWorkspace.shared.frontmostApplication?.processIdentifier == request.application.processIdentifier
-            else { self.finish(request, succeeded: false); return }
+            guard self.isRequestValid(request), self.isTrusted() else {
+                self.finish(request, succeeded: false); return
+            }
             let source = CGEventSource(stateID: .hidSystemState)
             let key = Self.commandKeyCode(for: "v") ?? CGKeyCode(kVK_ANSI_V)
             let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true)
@@ -163,8 +190,11 @@ final class PasteService {
             guard let down, let up else { self.finish(request, succeeded: false); return }
             down.flags = .maskCommand
             up.flags = .maskCommand
-            down.post(tap: .cghidEventTap)
-            up.post(tap: .cghidEventTap)
+            guard request.application.isFrontmostForPaste, self.isRequestValid(request) else {
+                self.finish(request, succeeded: false); return
+            }
+            self.post(down)
+            self.post(up)
             self.finish(request, succeeded: true)
         }
     }
