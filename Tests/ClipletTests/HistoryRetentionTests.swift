@@ -175,4 +175,49 @@ final class HistoryRetentionTests: XCTestCase {
         state.filter = .image
         XCTAssertTrue(state.visibleItems.isEmpty)
     }
+
+    func testSearchMatchesUnicodeAndAllMetadataWithoutReorderingResults() {
+        var first = fixtureItem("Cafe\u{301}\r\n复制记录")
+        first.customName = "Saved Project"
+        first.sourceApplicationName = "Sample Editor"
+        first.embeddedURLString = "https://example.test/Article"
+        var second = fixtureItem("CAFÉ")
+        second.urlString = "https://example.test/page"
+        second.kind = .link
+        var files = fixtureItem()
+        files.kind = .file
+        files.text = nil
+        files.fileURLs = [URL(fileURLWithPath: "/tmp/one"), URL(fileURLWithPath: "/tmp/资料/Report.txt")]
+        let items = [first, second, files]
+        func matches(_ query: String, _ kind: ClipboardKind? = nil) -> [UUID] {
+            HistoryPolicy.matching(items, query: query, kind: kind).map(\.id)
+        }
+        XCTAssertEqual(matches(" CAFÉ "), [first.id, second.id])
+        XCTAssertEqual(matches("cafe"), [])
+        XCTAssertEqual(matches("fé\n复制"), [first.id])
+        XCTAssertEqual(matches("记录"), [first.id])
+        XCTAssertEqual(matches("sample EDITOR"), [first.id])
+        XCTAssertEqual(matches("PROJECT"), [first.id])
+        XCTAssertEqual(matches("example.test"), [first.id, second.id])
+        XCTAssertEqual(matches("example.test", .link), [second.id])
+        XCTAssertEqual(matches("资料/report"), [files.id])
+        XCTAssertEqual(matches("  \r\n", .file), [files.id])
+        XCTAssertEqual(matches(""), items.map(\.id))
+    }
+
+    func testLargeSearchKeepsEveryMatchingEntryInHistoryOrderAcrossUnevenPartitions() {
+        let original = fixtureItem()
+        let items = (0..<8_013).map { index in
+            var item = original
+            item.id = UUID()
+            item.kind = index.isMultiple(of: 3) ? .link : .text
+            item.text = index.isMultiple(of: 2) ? "搜索\r\nMatch \(index)" : "skip"
+            return item
+        }
+        let expected = stride(from: 0, to: items.count, by: 6).map { items[$0].id }
+        let results = HistoryPolicy.matching(items, query: "搜索\nmatch", kind: .link)
+        XCTAssertEqual(results.map(\.id), expected)
+        XCTAssertEqual(HistoryPolicy.matching(items, query: "test", kind: nil).map(\.id), items.map(\.id))
+        XCTAssertTrue(HistoryPolicy.matching(items, query: "missing", kind: nil).isEmpty)
+    }
 }

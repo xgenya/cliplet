@@ -79,6 +79,27 @@ final class ClipboardStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testMarkUsedPublishesOneCompleteUpdateAndHandlesMaximumStoredCount() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let now = Date()
+        var entry = fixtureItem("reusable", date: now.addingTimeInterval(-60))
+        entry.useCount = .max
+        let repository = MemoryHistoryRepository(items: [entry])
+        let store = ClipboardStore(settings: settings, repository: repository, now: { now }, maintenanceInterval: nil)
+        var updates: [ClipboardItem] = []
+        let subscription = store.$items.dropFirst().sink { updates.append(contentsOf: $0) }
+        defer { subscription.cancel() }
+        store.markUsed(entry.id)
+        try store.flush()
+        for _ in 0..<4 { await Task.yield() }
+        XCTAssertEqual(updates.count, 1)
+        XCTAssertEqual(updates.first?.lastUsedAt, now)
+        XCTAssertEqual(updates.first?.useCount, .max)
+        XCTAssertEqual(try repository.load(), updates)
+    }
+
+    @MainActor
     func testSelectionAndSearchAreIndependentOfPersistence() async {
         let (settings, cleanup) = isolatedSettings()
         defer { cleanup() }

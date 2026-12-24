@@ -46,8 +46,18 @@ struct ClipboardItem: Codable, Identifiable, Hashable, Sendable {
     }
 
     var searchableText: String {
-        let fields = [customName, text, urlString, embeddedURLString, sourceApplicationName]
-        return (fields + fileURLs.map(\.path)).compactMap { $0 }.joined(separator: " ")
+        var result = customName ?? ""
+        func append(_ value: String?) {
+            guard let value else { return }
+            if !result.isEmpty { result.append(" ") }
+            result.append(value)
+        }
+        append(text)
+        append(urlString)
+        append(embeddedURLString)
+        append(sourceApplicationName)
+        for url in fileURLs { append(url.path) }
+        return result
     }
 
     static func hash(parts: [Data]) -> String {

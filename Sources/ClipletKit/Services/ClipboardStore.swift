@@ -126,16 +126,20 @@ final class ClipboardStore: ObservableObject {
 
     func markUsed(_ id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items[index].lastUsedAt = now()
-        items[index].useCount += 1
+        var item = items[index]
+        item.lastUsedAt = now()
+        if item.useCount < .max { item.useCount += 1 }
+        items[index] = item
         scheduleSave()
     }
 
     func updateRecognizedText(_ text: String?, id: UUID, contentHash: String) {
         guard let index = items.firstIndex(where: { $0.id == id && $0.contentHash == contentHash }) else { return }
         guard items[index].recognitionCompleted != true || items[index].text != text else { return }
-        items[index].text = text
-        items[index].recognitionCompleted = true
+        var item = items[index]
+        item.text = text
+        item.recognitionCompleted = true
+        items[index] = item
         scheduleSave()
     }
 
@@ -159,7 +163,8 @@ final class ClipboardStore: ObservableObject {
                 guard let self, self.revision == revision else { return }
                 switch result {
                 case .success(let persisted):
-                    self.items = persisted
+                    // A metadata-only save shouldn't rebuild every search result and row.
+                    if self.items != persisted { self.items = persisted }
                     self.storageError = nil
                 case .failure(let error): self.report(error)
                 }

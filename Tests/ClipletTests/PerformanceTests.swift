@@ -20,9 +20,17 @@ final class PerformanceTests: XCTestCase {
     func testSearchTenThousandEntries() {
         let items = (0..<10_000).map { fixtureItem("synthetic clipboard entry \($0)") }
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric()]) {
-            for query in ["entry 99", "not found", "synthetic"] {
-                _ = HistoryPolicy.matching(items, query: query, kind: nil)
+            for (query, count) in [("entry 99", 111), ("not found", 0), ("synthetic", 10_000)] {
+                XCTAssertEqual(HistoryPolicy.matching(items, query: query, kind: nil).count, count)
             }
+        }
+    }
+
+    func testSearchTenThousandMixedLanguageEntries() {
+        let paragraph = String(repeating: "剪贴板历史内容，包含中文和英文 Sample Text。", count: 8)
+        let items = (0..<10_000).map { fixtureItem("\(paragraph)编号 \($0)") }
+        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()]) {
+            XCTAssertEqual(HistoryPolicy.matching(items, query: "编号 99", kind: nil).count, 111)
         }
     }
 

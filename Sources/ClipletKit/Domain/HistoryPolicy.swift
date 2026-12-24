@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Pure history rules: independent of windows, preferences storage and the clock.
 enum HistoryPolicy {
@@ -33,13 +34,29 @@ enum HistoryPolicy {
 
     static func matching(_ items: [ClipboardItem], query: String, kind: ClipboardKind?) -> [ClipboardItem] {
         let needle = query.normalizedForClipboard.localizedLowercase
+        if needle.isEmpty {
+            guard let kind else { return items }
+            return items.filter { $0.kind == kind }
+        }
         let multiline = needle.contains("\n")
-        return items.filter { item in
+        @Sendable func matches(_ item: ClipboardItem) -> Bool {
             guard kind == nil || item.kind == kind else { return false }
-            if needle.isEmpty { return true }
             let text = item.searchableText
             let haystack = multiline ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
             return haystack.localizedLowercase.contains(needle)
         }
+
+        // Keep small searches serial. For large histories, filter contiguous ranges
+        // independently and join in history order, regardless of completion order.
+        let partitions = min(8, items.count / 1_000)
+        guard partitions > 1 else { return items.filter(matches) }
+        let results = Mutex(Array(repeating: [ClipboardItem](), count: partitions))
+        DispatchQueue.concurrentPerform(iterations: partitions) { index in
+            let lower = items.count * index / partitions
+            let upper = items.count * (index + 1) / partitions
+            let batch = items[lower..<upper].filter(matches)
+            results.withLock { $0[index] = batch }
+        }
+        return results.withLock { $0.flatMap { $0 } }
     }
 }
