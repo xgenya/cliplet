@@ -20,6 +20,7 @@ struct MainView: View {
     let onCopy: (ClipboardItem) -> Void
     let onCopyText: (String) -> Void
     let onRename: (ClipboardItem) -> Void
+    let onTogglePin: (UUID) -> Void
     let onSettings: () -> Void
 
     @FocusState private var focusedField: ClipboardPanelFocus?
@@ -39,14 +40,15 @@ struct MainView: View {
         .overlay(alignment: .bottomTrailing) {
             ZStack(alignment: .bottomTrailing) {
                 if viewState.showActions, let item = viewState.selectedItem {
+                    let presentation = viewState.actionPresentationID
                     Color.clear.contentShape(Rectangle())
                         .onTapGesture { viewState.showActions = false }
                         .transition(.identity)
-                    ClipboardActionsMenu(
-                        actions: actions(for: item), focus: $focusedField, onDismiss: { viewState.showActions = false }
-                    )
+                    ClipboardActionsMenu(actions: actions(for: item), focus: $focusedField) {
+                        viewState.consumeAction(for: item.id, presentation: presentation)
+                    }
                     .id(item.id)
-                    .id(viewState.actionPresentationID)
+                    .id(presentation)
                     .frame(width: OverlayMetrics.actionPanelWidth)
                     .floatingPanelSurface(cornerRadius: OverlayMetrics.cornerRadius)
                     .shadow(color: .black.opacity(0.2), radius: 20, y: 8)
@@ -228,7 +230,7 @@ struct MainView: View {
                         FilePreview(urls: item.fileURLs)
                     default:
                         ScrollView {
-                            Text(item.text ?? "")
+                            Text(item.detail)
                                 .font(.system(size: 13))
                                 .lineSpacing(5)
                                 .textSelection(.enabled)
@@ -360,7 +362,7 @@ struct MainView: View {
             Label(L10n.tr("Rename"), systemImage: "pencil")
         }
         Button {
-            store.togglePin(item.id)
+            onTogglePin(item.id)
         } label: {
             Label(item.isPinned ? L10n.tr("Unpin") : L10n.tr("Pin"), systemImage: item.isPinned ? "pin.slash" : "pin")
         }
@@ -411,7 +413,7 @@ struct MainView: View {
             .init(
                 id: "pin", title: L10n.tr(item.isPinned ? "Unpin Entry" : "Pin Entry"),
                 symbol: item.isPinned ? "pin.slash" : "pin", keys: ["⌘", "."],
-                key: ".", modifiers: .command, group: 1, perform: { store.togglePin(item.id) }),
+                key: ".", modifiers: .command, group: 1, perform: { onTogglePin(item.id) }),
             .init(
                 id: "delete", title: L10n.tr("Delete Entry"), symbol: "trash", keys: ["⌃", "X"],
                 key: "x", modifiers: .control, group: 1, destructive: true, perform: { store.delete(item.id) }),

@@ -5,7 +5,11 @@ import Foundation
 final class ClipboardViewState: ObservableObject {
     @Published var query = "" { didSet { refresh(store.items) } }
     @Published var filter: ClipboardKind? { didSet { refresh(store.items) } }
-    @Published var selectedID: UUID?
+    @Published var selectedID: UUID? {
+        didSet {
+            if showActions, oldValue != selectedID { showActions = false }
+        }
+    }
     @Published var showActions = false
     private(set) var actionPresentationID = UUID()
     /// Changes each time the panel opens, so the view can play its entrance.
@@ -37,10 +41,20 @@ final class ClipboardViewState: ObservableObject {
     func toggleActions() {
         if showActions {
             showActions = false
-        } else if selectedItem != nil {
+        } else if let item = selectedItem {
+            if selectedID != item.id { selectedID = item.id }
             actionPresentationID = UUID()
             showActions = true
         }
+    }
+
+    /// A dismissed menu can still receive a shortcut during its exit animation.
+    func consumeAction(for id: UUID, presentation: UUID) -> Bool {
+        guard showActions, actionPresentationID == presentation, selectedID == id, itemIndices[id] != nil else {
+            return false
+        }
+        showActions = false
+        return true
     }
 
     func select(offset: Int) {

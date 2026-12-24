@@ -14,7 +14,8 @@
 
 - Cliplet requires macOS 26 or later and reads only version 1 history from its current data directory.
   Older directories and unversioned files are left untouched.
-- Entry limits take effect on Apply. Cliplet asks for confirmation before a limit removes existing entries.
+- The retention period and entry limit take effect together on Apply. Cliplet asks before deleting entries
+  when you change these settings or unpin an entry.
 - Image recognition uses accurate mode for simplified Chinese and English and preserves repeated lines.
 - History saves are serialized and flushed before normal termination.
 - History metadata is versioned; images and rich text are stored as separate payloads.
@@ -32,7 +33,13 @@
 - Resuming recording skips copies made while recording was paused, even between polls.
 - If the clipboard changes during a read, Cliplet checks the new copy's privacy markers on the next poll.
 - Cliplet checks for a pending copy before opening the panel and skips ambiguous copies across app exclusions.
-- Automatic paste cancels if the clipboard changes or the target loses focus before the keystroke.
+- Automatic paste verifies the original write, requests focus once and cancels if another app becomes active.
+- Holding Command-Period no longer unpins multiple entries. Actions close when their target disappears.
+- Recording a shortcut stops when the settings window loses focus.
+- History limits keep the latest copies after a clock correction. Copying similar text preserves pinned indentation.
+- Multiline text no longer opens as one URL. Rich text keeps link positions, repeated targets and relative addresses.
+- Searches match Windows line endings and single embedded link destinations. Plain text preserves HTML list breaks.
+- Pasting high-resolution images preserves their original point size.
 - Holding Control-X no longer deletes multiple entries. Deleting an entry selects a nearby result.
 - The panel leaves candidate selection to the input method, and the pause menu tracks changes in Settings.
 - Cliplet verifies attachments when reading them and can repair damaged copies on recapture.

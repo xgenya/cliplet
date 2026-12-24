@@ -26,6 +26,9 @@ struct ClipboardItem: Codable, Identifiable, Hashable, Sendable {
     var customName: String?
     var payloadReferences: [String: String]? = nil
     var urlString: String? = nil
+    // For preview and search only. Preserve the actual pasteboard formats on write.
+    var embeddedURLString: String? = nil
+    var captureOrder: UInt64? = nil
     // Nil means image recognition is pending.
     var recognitionCompleted: Bool? = nil
     // Runtime location is injected by the repository, never trusted from JSON.
@@ -34,7 +37,7 @@ struct ClipboardItem: Codable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, createdAt, lastUsedAt, kind, text, rtfData, htmlData, imageData, fileURLs
         case sourceBundleIdentifier, sourceApplicationName, isPinned, useCount, contentHash, customName
-        case payloadReferences, recognitionCompleted, urlString
+        case payloadReferences, recognitionCompleted, urlString, embeddedURLString, captureOrder
     }
 
     var linkURL: URL? {
@@ -43,8 +46,8 @@ struct ClipboardItem: Codable, Identifiable, Hashable, Sendable {
     }
 
     var searchableText: String {
-        ([customName, text, urlString, sourceApplicationName] + fileURLs.map(\.path)).compactMap { $0 }.joined(
-            separator: " ")
+        let fields = [customName, text, urlString, embeddedURLString, sourceApplicationName]
+        return (fields + fileURLs.map(\.path)).compactMap { $0 }.joined(separator: " ")
     }
 
     static func hash(parts: [Data]) -> String {
@@ -69,7 +72,10 @@ extension String {
     }
 
     var webURL: URL? {
-        guard prefix(4).lowercased() == "http", let url = URL(string: self),
+        // URL(string:) percent-encodes a note or a second address after the path.
+        guard prefix(4).lowercased() == "http",
+            rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil,
+            let url = URL(string: self),
             let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
             let host = url.host, !host.isEmpty
         else { return nil }

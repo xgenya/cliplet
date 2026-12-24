@@ -154,7 +154,7 @@ The production app stores history metadata and attachments at:
 
 Cliplet reads version 1 history from this directory only. If loading fails or multiple entries share an ID, it preserves the file and blocks writes.
 
-In Settings, choose an entry limit and click Apply. If this would remove existing entries, Cliplet asks you to confirm the number of unpinned entries to delete.
+In Settings, click Apply to save the retention period and entry limit together. Cliplet shows how many unpinned entries it would delete and asks for confirmation. It also asks before unpinning an entry that would be deleted immediately.
 
 ## Development
 

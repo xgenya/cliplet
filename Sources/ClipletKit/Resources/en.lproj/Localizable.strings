@@ -113,6 +113,9 @@
 "Unknown App" = "Unknown App";
 "Unpin" = "Unpin";
 "Unpin Entry" = "Unpin Entry";
+"Unpin and Delete Entry?" = "Unpin and Delete Entry?";
+"Unpin and Delete" = "Unpin and Delete";
+"Your history settings will permanently delete this entry if you unpin it." = "Your history settings will permanently delete this entry if you unpin it.";
 "Unpinned Entries" = "Unpinned Entries";
 "Used %d×" = "Used %d×";
 "Version %@ (%@)" = "Version %@ (%@)";
@@ -136,7 +139,7 @@
 "Cliplet" = "Cliplet";
 "Unlimited Entries" = "Unlimited Entries";
 "Apply" = "Apply";
-"Apply History Limit?" = "Apply History Limit?";
+"Apply Retention Settings?" = "Apply Retention Settings?";
 "Delete and Apply" = "Delete and Apply";
 "This will permanently delete one unpinned entry." = "This will permanently delete one unpinned entry.";
 "This will permanently delete %d unpinned entries." = "This will permanently delete %d unpinned entries.";

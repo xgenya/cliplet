@@ -15,8 +15,9 @@ enum PanelKeyCommand: Equatable {
         let key = event.charactersIgnoringModifiers?.lowercased()
         let isReturn = (code == kVK_Return || code == kVK_ANSI_KeypadEnter) && (flags.isEmpty || flags == .command)
         let isDelete = flags == .control && key == "x"
+        let isPin = flags == .command && key == "."
         // A held shortcut can outlive the actions menu and target the next selection.
-        if event.isARepeat && (isDelete || isReturn) { return .ignore }
+        if event.isARepeat && (isDelete || isReturn || isPin) { return .ignore }
         if code == kVK_Escape, flags.isEmpty { return .dismiss }
         if flags == .command, key == "k" { return .actions }
         if showingActions { return .passThrough }
@@ -28,9 +29,9 @@ enum PanelKeyCommand: Equatable {
         }
         if isReturn { return flags == .command ? .copy : .paste }
         if isDelete { return .delete }
+        if isPin { return .pin }
         if flags == .command {
             switch key {
-            case ".": return .pin
             case "o": return .open
             case "e": return .rename
             case ",": return .settings

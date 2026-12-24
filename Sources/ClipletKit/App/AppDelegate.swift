@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated {
                 guard let self, !self.isTerminating else { return }
+                self.pasteService.applicationDidActivate(processIdentifier: application?.processIdentifier)
                 self.rememberExternalApplication(application)
                 if !UIPreview.enabled {
                     self.monitor.poll(
@@ -273,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showPanel() {
+        pasteService.cancelPendingPaste()
         // Capture a copy made just before the shortcut while its source is still frontmost.
         if !UIPreview.enabled, !isTerminating { monitor.poll() }
         rememberExternalApplication(NSWorkspace.shared.frontmostApplication)
@@ -334,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onCopy: { [weak self] in self?.copy($0) },
             onCopyText: { [weak self] in self?.copyText($0) },
             onRename: { [weak self] in self?.rename($0) },
+            onTogglePin: { [weak self] in self?.togglePin($0) },
             onSettings: { [weak self] in self?.showSettings() }
         )
         panel.installContent(root)
@@ -393,11 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func copyText(_ text: String) {
-        pasteService.cancelPendingPaste()
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        monitor.ignoreCurrentChange()
-        closePanel()
+        if pasteService.writeText(text) { closePanel() }
     }
 
     private func rename(_ item: ClipboardItem) {
@@ -413,6 +412,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         if alert.runModal() == .alertFirstButtonReturn { store.rename(item.id, to: field.stringValue) }
+    }
+
+    private func togglePin(_ id: UUID) {
+        guard !store.togglePin(id) else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.tr("Unpin and Delete Entry?")
+        alert.informativeText = L10n.tr("Your history settings will permanently delete this entry if you unpin it.")
+        alert.addButton(withTitle: L10n.tr("Cancel"))
+        alert.addButton(withTitle: L10n.tr("Unpin and Delete")).hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn { store.togglePin(id, confirmRemoval: true) }
     }
 
     private func registerHotkey(_ shortcut: GlobalHotkey) {
@@ -444,7 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let item = viewState.selectedItem { copy(item) }
         case .pin:
             guard let item = viewState.selectedItem else { return false }
-            store.togglePin(item.id)
+            togglePin(item.id)
         case .delete:
             guard let item = viewState.selectedItem else { return false }
             store.delete(item.id)

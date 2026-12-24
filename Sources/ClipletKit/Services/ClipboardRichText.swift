@@ -1,55 +1,141 @@
 import AppKit
 
-/// Parse each representation once for both text fallback and link-aware deduplication.
+/// Share the extracted text and link ranges across capture, search and deduplication.
 struct ClipboardRichText {
-    private let rtf: NSAttributedString?
-    private let html: XMLDocument?
-
-    init(rtf: Data?, html: Data?) {
-        self.rtf = rtf.flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
-        self.html = html.flatMap(Self.htmlDocument)
+    private struct Link: Equatable {
+        let range: NSRange
+        let destination: String
     }
 
-    var rtfText: String? { rtf?.string.nonBlankClipboardText }
-    var htmlText: String? { html?.rootElement()?.stringValue?.normalizedForClipboard.nonBlankClipboardText }
+    let rtfText: String?
+    let htmlText: String?
+    private let mappings: [[Link]]
 
-    /// Formatting can change without changing the entry, but an embedded destination
-    /// is part of the content even when the visible label stays the same.
-    func contentHash(_ normalized: String, url: String?) -> String {
-        var targets: [String] = []
-        if let url { targets.append(url.normalizedForClipboard) }
-        if let links = try? html?.nodes(forXPath: "//a/@href") {
-            targets.append(contentsOf: links.compactMap(\.stringValue))
-        }
-        if let text = rtf {
-            text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, _, _ in
-                if let destination = value as? URL {
-                    targets.append(destination.absoluteString)
-                } else if let destination = value as? String {
-                    targets.append(destination)
+    init(rtf: Data?, html: Data?) {
+        let attributed = rtf.flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
+        rtfText = attributed?.string.nonBlankClipboardText
+        var rtfLinks: [Link] = []
+        if let attributed {
+            attributed.enumerateAttribute(.link, in: NSRange(location: 0, length: attributed.length)) {
+                value, range, _ in
+                if let destination = (value as? URL)?.absoluteString ?? value as? String {
+                    rtfLinks.append(Link(range: range, destination: destination))
                 }
             }
         }
+
+        let parsed = html.flatMap(Self.parseHTML)
+        htmlText = parsed?.text.normalizedForClipboard.nonBlankClipboardText
+        let htmlLinks = parsed.map { Self.normalizedLinks($0.links, in: $0.text) } ?? []
+        rtfLinks = Self.normalizedLinks(rtfLinks, in: rtfText ?? "")
+        // Collapse identical representations, never repeated destinations within a representation.
+        mappings = (htmlLinks == rtfLinks ? [htmlLinks] : [htmlLinks, rtfLinks]).filter { !$0.isEmpty }
+    }
+
+    func embeddedWebAddress(for normalized: String) -> String? {
+        guard mappings.count == 1, let links = mappings.first, links.count == 1, let link = links.first,
+            link.range == NSRange(location: 0, length: normalized.utf16.count)
+        else { return nil }
+        return link.destination.webURL?.absoluteString
+    }
+
+    /// Map source offsets into the same trimmed, LF-only text used for identity.
+    /// Links are in document order, so each CRLF pair only needs to be found once.
+    private static func normalizedLinks(_ links: [Link], in text: String) -> [Link] {
+        guard !links.isEmpty else { return [] }
+        let source = text as NSString
+        let visible = CharacterSet.whitespacesAndNewlines.inverted
+        let start = source.rangeOfCharacter(from: visible).location
+        guard start != NSNotFound else { return [] }
+        let end = source.rangeOfCharacter(from: visible, options: .backwards).upperBound
+        var removed = start
+        var pair = source.range(of: "\r\n", options: .literal, range: NSRange(start..<end))
+        func offset(_ position: Int) -> Int {
+            let clipped = min(end, max(start, position))
+            while pair.location != NSNotFound && pair.upperBound <= clipped {
+                removed += 1
+                pair = source.range(of: "\r\n", options: .literal, range: NSRange(pair.upperBound..<end))
+            }
+            return clipped - removed
+        }
+        return links.map { link in
+            let lower = offset(link.range.location)
+            let upper = offset(link.range.upperBound)
+            return Link(range: NSRange(lower..<upper), destination: link.destination)
+        }
+    }
+
+    func contentHash(_ normalized: String, url: String?) -> String {
         var content = Data(normalized.utf8)
-        // Some apps declare the same destination in URL, RTF and HTML.
-        var seen: Set<String> = ["", normalized]
-        for target in targets where seen.insert(target).inserted {
-            // 0xff never appears in UTF-8. Separate adjacent links unambiguously.
+        let whole = NSRange(location: 0, length: normalized.utf16.count)
+        let explicit = url.map { [Link(range: whole, destination: $0.normalizedForClipboard)] } ?? []
+        var representations = mappings
+        if !explicit.isEmpty, !representations.contains(explicit) { representations.insert(explicit, at: 0) }
+        for links in representations {
+            if links == [Link(range: whole, destination: normalized)] { continue }
+            // These two separators never appear in UTF-8. Preserve UTF-16 offsets across HTML and RTF.
             content.append(0xff)
-            content.append(contentsOf: target.utf8)
+            for link in links {
+                content.append(0xfe)
+                content.append(contentsOf: "\(link.range.location):\(link.range.length):\(link.destination)".utf8)
+            }
         }
         return ClipboardItem.hash(parts: [content])
     }
 
-    /// Parse locally without rendering the HTML or loading linked resources.
-    private static func htmlDocument(_ data: Data) -> XMLDocument? {
+    /// Walk the local document without rendering HTML or requesting any linked resources.
+    private static func parseHTML(_ data: Data) -> (text: String, links: [Link])? {
         guard let source = String(data: data, encoding: .utf8),
             let document = try? XMLDocument(
                 xmlString: source, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever]),
-            let hidden = try? document.nodes(forXPath: "//script | //style | //head | //template")
+            var root = document.rootElement()
         else { return nil }
-        for node in hidden.reversed() { node.detach() }
-        return document
+        let base = (try? document.nodes(forXPath: "//base/@href").first?.stringValue).flatMap { URL(string: $0) }
+        // HTML Tidy can detach a block from its enclosing anchor. For a well-formed
+        // fragment with an emptied anchor, preserve the original nesting instead.
+        if let empty = try? document.nodes(forXPath: "//a[@href and not(node())]"), !empty.isEmpty,
+            let fragment = try? XMLDocument(
+                xmlString: "<body>\(source)</body>", options: [.nodePreserveWhitespace, .nodeLoadExternalEntitiesNever]),
+            let original = fragment.rootElement()
+        {
+            root = original
+        }
+        let text = NSMutableString()
+        var links: [Link] = []
+
+        func separateBlocks() {
+            if text.length > 0 && !text.hasSuffix("\n") { text.append("\n") }
+        }
+
+        func visit(_ node: XMLNode) {
+            if node.kind == .text {
+                text.append(node.stringValue ?? "")
+                return
+            }
+            guard let element = node as? XMLElement else { return }
+            let block: Bool
+            let name = element.localName?.lowercased()
+            switch name {
+            case "head", "script", "style", "template": return
+            case "br":
+                text.append("\n")
+                return
+            case "p", "li", "div", "pre", "blockquote", "tr", "h1", "h2", "h3", "h4", "h5", "h6": block = true
+            default: block = false
+            }
+            if block { separateBlocks() }
+            let start = text.length
+            for child in element.children ?? [] { visit(child) }
+            if name == "a",
+                let href = element.attributes?.first(where: { $0.localName?.lowercased() == "href" })?.stringValue
+            {
+                let target = URL(string: href, relativeTo: base)?.absoluteString ?? href
+                links.append(Link(range: NSRange(location: start, length: text.length - start), destination: target))
+            }
+            if block { separateBlocks() }
+        }
+        visit(root)
+        return (text as String, links)
     }
 }
 

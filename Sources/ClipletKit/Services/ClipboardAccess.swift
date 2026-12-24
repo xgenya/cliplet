@@ -11,7 +11,16 @@ enum ClipboardImage {
                 source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
             CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
         else { return nil }
-        return NSImage(cgImage: image, size: .zero)
+        // CGImage only carries the pixel dimensions. Preserve the source's
+        // logical size when AppKit generates a TIFF for the destination app.
+        var size = NSSize.zero
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let x = properties[kCGImagePropertyDPIWidth] as? CGFloat, x.isFinite, x > 0,
+            let y = properties[kCGImagePropertyDPIHeight] as? CGFloat, y.isFinite, y > 0
+        {
+            size = NSSize(width: CGFloat(image.width) * 72 / x, height: CGFloat(image.height) * 72 / y)
+        }
+        return NSImage(cgImage: image, size: size)
     }
 }
 
@@ -23,9 +32,10 @@ protocol ClipboardAccess {
     func string(forType type: NSPasteboard.PasteboardType) -> String?
     func data(forType type: NSPasteboard.PasteboardType) -> Data?
     func fileURLs() -> [URL]
-    func writeText(_ text: String, rtf: Data?, html: Data?, url: String?) -> Bool
-    func writeImage(tiff: Data) -> Bool
-    func writeFiles(_ urls: [URL]) -> Bool
+    /// Writes return the change count acquired by this writer, or nil on failure.
+    func writeText(_ text: String, rtf: Data?, html: Data?, url: String?) -> Int?
+    func writeImage(tiff: Data) -> Int?
+    func writeFiles(_ urls: [URL]) -> Int?
 }
 
 struct SystemClipboard: ClipboardAccess {
@@ -39,27 +49,28 @@ struct SystemClipboard: ClipboardAccess {
     func fileURLs() -> [URL] {
         pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
-    func writeText(_ text: String, rtf: Data?, html: Data?, url: String?) -> Bool {
+    func writeText(_ text: String, rtf: Data?, html: Data?, url: String?) -> Int? {
         let entry = NSPasteboardItem()
-        guard entry.setString(text, forType: .string) else { return false }
-        if let rtf, !entry.setData(rtf, forType: .rtf) { return false }
-        if let html, !entry.setData(html, forType: .html) { return false }
-        if let url, !entry.setString(url, forType: .URL) { return false }
+        guard entry.setString(text, forType: .string) else { return nil }
+        if let rtf, !entry.setData(rtf, forType: .rtf) { return nil }
+        if let html, !entry.setData(html, forType: .html) { return nil }
+        if let url, !entry.setString(url, forType: .URL) { return nil }
         return replace(with: [entry])
     }
 
-    func writeImage(tiff: Data) -> Bool {
+    func writeImage(tiff: Data) -> Int? {
         let entry = NSPasteboardItem()
-        guard !tiff.isEmpty, entry.setData(tiff, forType: .tiff) else { return false }
+        guard !tiff.isEmpty, entry.setData(tiff, forType: .tiff) else { return nil }
         return replace(with: [entry])
     }
 
-    func writeFiles(_ urls: [URL]) -> Bool {
+    func writeFiles(_ urls: [URL]) -> Int? {
         replace(with: urls as [NSURL])
     }
 
-    private func replace(with objects: [NSPasteboardWriting]) -> Bool {
-        pasteboard.clearContents()
-        return pasteboard.writeObjects(objects)
+    private func replace(with objects: [NSPasteboardWriting]) -> Int? {
+        // Reading changeCount after writeObjects may already observe another owner.
+        let version = pasteboard.clearContents()
+        return pasteboard.writeObjects(objects) ? version : nil
     }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -409,7 +410,7 @@ private struct ShortcutRecorder: View {
 
     var body: some View {
         Button {
-            recorder.toggle { shortcut = $0 }
+            recorder.toggle(in: NSApp.keyWindow) { shortcut = $0 }
         } label: {
             Text(recorder.isRecording ? L10n.tr("Press Shortcut…") : shortcut.displayString)
                 .font(.body.monospaced())
@@ -425,18 +426,24 @@ private struct ShortcutRecorder: View {
 }
 
 @MainActor
-private final class ShortcutRecorderController: ObservableObject {
+final class ShortcutRecorderController: ObservableObject {
     @Published private(set) var isRecording = false
     private var monitor: Any?
+    private var focusLoss: AnyCancellable?
 
-    func toggle(onCapture: @escaping (GlobalHotkey) -> Void) {
+    func toggle(in window: NSWindow?, onCapture: @escaping (GlobalHotkey) -> Void) {
         if isRecording {
             stop()
             return
         }
+        guard let window, window.isKeyWindow else { return }
         isRecording = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
+        let notifications = NotificationCenter.default
+        focusLoss = notifications.publisher(for: NSWindow.didResignKeyNotification, object: window)
+            .merge(with: notifications.publisher(for: NSApplication.didResignActiveNotification))
+            .sink { [weak self] _ in self?.stop() }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
+            guard let self, let window, window.isKeyWindow, event.window === window else { return event }
             if event.keyCode == UInt16(kVK_Escape) {
                 self.stop()
                 return nil
@@ -445,13 +452,14 @@ private final class ShortcutRecorderController: ObservableObject {
                 NSSound.beep()
                 return nil
             }
-            onCapture(shortcut)
             self.stop()
+            onCapture(shortcut)
             return nil
         }
     }
 
     func stop() {
+        focusLoss = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         isRecording = false
@@ -492,15 +500,17 @@ private struct ClipboardSettingsPane: View {
     }
 }
 
-/// Changing the count in AppSettings immediately prunes history. Keep the switch and
-/// field local until the user applies the final value and approves any removals.
+/// Keep both retention controls local until the combined policy has been approved.
+@MainActor
 struct HistoryLimitDraft {
+    var days: Int
     var isUnlimited: Bool
     var text: String
 
-    init(maximum: Int) {
-        isUnlimited = maximum == 0
-        text = isUnlimited ? "" : String(maximum)
+    init(settings: AppSettings) {
+        days = settings.retentionDays
+        isUnlimited = settings.maximumItems == 0
+        text = isUnlimited ? "" : String(settings.maximumItems)
     }
 
     var value: Int? {
@@ -509,15 +519,17 @@ struct HistoryLimitDraft {
         return limit
     }
 
-    @MainActor
+    func hasChanges(from settings: AppSettings) -> Bool {
+        days != settings.retentionDays || value != settings.maximumItems
+    }
+
     func apply(to settings: AppSettings, items: [ClipboardItem], confirmedRemovals: Int = 0) -> Int {
-        guard let limit = value, limit != settings.maximumItems else { return 0 }
-        if limit > 0, items.count > limit {
-            let retained = HistoryPolicy.retained(items, days: settings.retentionDays, maximum: limit, now: Date())
-            let removals = items.count - retained.count
-            if removals > confirmedRemovals { return removals }
-        }
-        settings.maximumItems = limit
+        guard let limit = value, hasChanges(from: settings) else { return 0 }
+        let retained = HistoryPolicy.retained(items, days: days, maximum: limit, now: Date())
+        let removals = items.count - retained.count
+        if removals > confirmedRemovals { return removals }
+        if days != settings.retentionDays { settings.retentionDays = days }
+        if limit != settings.maximumItems { settings.maximumItems = limit }
         return 0
     }
 }
@@ -533,13 +545,13 @@ private struct HistorySettingsPane: View {
     init(settings: AppSettings, store: ClipboardStore) {
         self.settings = settings
         self.store = store
-        _limit = State(initialValue: HistoryLimitDraft(maximum: settings.maximumItems))
+        _limit = State(initialValue: HistoryLimitDraft(settings: settings))
     }
 
     var body: some View {
         Form {
             Section(L10n.tr("Retention")) {
-                Picker(L10n.tr("Keep History For"), selection: $settings.retentionDays) {
+                Picker(L10n.tr("Keep History For"), selection: $limit.days) {
                     Text(L10n.tr("1 Day")).tag(1); Text(L10n.tr("1 Week")).tag(7); Text(L10n.tr("1 Month")).tag(30)
                     Text(L10n.tr("3 Months")).tag(90); Text(L10n.tr("1 Year")).tag(365)
                 }
@@ -566,10 +578,10 @@ private struct HistorySettingsPane: View {
                     }
                 }
                 .disabled(limit.isUnlimited)
-                if limit.value != settings.maximumItems {
+                if limit.hasChanges(from: settings) {
                     HStack {
                         Spacer()
-                        Button(L10n.tr("Cancel")) { limit = HistoryLimitDraft(maximum: settings.maximumItems) }
+                        Button(L10n.tr("Cancel")) { limit = HistoryLimitDraft(settings: settings) }
                         Button(L10n.tr("Apply")) { applyLimit() }
                             .disabled(limit.value == nil)
                     }
@@ -587,7 +599,7 @@ private struct HistorySettingsPane: View {
             }
         }
         .settingsFormStyle()
-        .alert(L10n.tr("Apply History Limit?"), isPresented: $confirmLimit) {
+        .alert(L10n.tr("Apply Retention Settings?"), isPresented: $confirmLimit) {
             Button(L10n.tr("Delete and Apply"), role: .destructive) {
                 // Close this alert first. New copies can increase the number of removals.
                 let approved = removalCount

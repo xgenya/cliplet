@@ -19,9 +19,8 @@ struct ClipboardMenuAction: Identifiable {
 struct ClipboardActionsMenu: View {
     let actions: [ClipboardMenuAction]
     var focus: FocusState<ClipboardPanelFocus?>.Binding
-    let onDismiss: () -> Void
+    let consumeAction: () -> Bool
     @State private var selectedID: String?
-    @State private var didInvoke = false
 
     private var groups: [Int] { Array(Set(actions.map(\.group))).sorted() }
 
@@ -64,13 +63,11 @@ struct ClipboardActionsMenu: View {
             moveSelection(-1); return .handled
         }
 
-        .onAppear {
-            selectedID = actions.first?.id
-
-        }
+        .onAppear { selectedID = actions.first?.id }
         .task {
             // Wait until the conditional overlay is in the focus tree.
             await Task.yield()
+            guard !Task.isCancelled else { return }
             focus.wrappedValue = .actions
         }
         .accessibilityElement(children: .contain)
@@ -129,9 +126,7 @@ struct ClipboardActionsMenu: View {
     }
 
     private func invoke(_ action: ClipboardMenuAction) {
-        guard !didInvoke else { return }
-        didInvoke = true
-        onDismiss()
+        guard consumeAction() else { return }
         action.perform()
     }
 }

@@ -217,11 +217,12 @@ final class ClipboardMonitor {
         guard !normalized.isEmpty else { return .ignored }
         let kind = urlString?.normalizedForClipboard.webURL != nil ? .link : normalized.detectedClipboardKind
         let hash = formatted.contentHash(normalized, url: urlString)
+        let embeddedURL = urlString == nil ? formatted.embeddedWebAddress(for: normalized) : nil
         return .ready(
             ClipboardItem(
                 id: UUID(), createdAt: date, lastUsedAt: date, kind: kind, text: raw, rtfData: rtf, htmlData: html,
                 fileURLs: [], sourceBundleIdentifier: app.bundleIdentifier, sourceApplicationName: app.name,
-                isPinned: false, useCount: 0, contentHash: hash, urlString: urlString))
+                isPinned: false, useCount: 0, contentHash: hash, urlString: urlString, embeddedURLString: embeddedURL))
     }
 
     private static func itemText(_ item: NSPasteboardItem) -> String? {

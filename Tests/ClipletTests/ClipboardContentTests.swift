@@ -64,7 +64,7 @@ final class ClipboardContentTests: XCTestCase {
             source: { ClipboardSource(bundleIdentifier: "test.editor", name: "Editor") })
         let addresses = ["https://example.test/one", "https://example.test/two"]
         for url in addresses {
-            XCTAssertTrue(access.writeText("Document", rtf: nil, html: nil, url: url))
+            XCTAssertNotNil(access.writeText("Document", rtf: nil, html: nil, url: url))
             monitor.poll()
         }
         try store.flush()

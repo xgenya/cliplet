@@ -49,7 +49,11 @@ extension ClipboardItem {
         case .file:
             return fileURLs.count == 1 ? fileURLs[0].path : L10n.format("%d files", fileURLs.count)
         default:
-            return text ?? ""
+            let label = text ?? ""
+            guard let destination = urlString ?? embeddedURLString,
+                destination != label.normalizedForClipboard
+            else { return label }
+            return label + "\n\n" + destination
         }
     }
 

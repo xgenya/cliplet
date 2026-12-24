@@ -113,6 +113,9 @@
 "Unknown App" = "未知应用";
 "Unpin" = "取消置顶";
 "Unpin Entry" = "取消置顶条目";
+"Unpin and Delete Entry?" = "取消置顶并删除此条目？";
+"Unpin and Delete" = "取消置顶并删除";
+"Your history settings will permanently delete this entry if you unpin it." = "根据当前历史记录保留设置，取消置顶会立即永久删除此条目。";
 "Unpinned Entries" = "未置顶条目";
 "Used %d×" = "已使用 %d 次";
 "Version %@ (%@)" = "版本 %@ (%@)";
@@ -136,7 +139,7 @@
 "Cliplet" = "拾片";
 "Unlimited Entries" = "不限制条数";
 "Apply" = "应用";
-"Apply History Limit?" = "应用历史记录条数上限？";
+"Apply Retention Settings?" = "应用历史记录保留设置？";
 "Delete and Apply" = "删除并应用";
 "This will permanently delete one unpinned entry." = "将永久删除 1 条未置顶的记录。";
 "This will permanently delete %d unpinned entries." = "将永久删除 %d 条未置顶的记录。";

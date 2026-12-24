@@ -16,6 +16,7 @@ enum PasteOutcome: Equatable {
 
 @MainActor
 protocol PasteTarget: AnyObject {
+    var processIdentifier: pid_t { get }
     var isTerminated: Bool { get }
     var isFrontmostForPaste: Bool { get }
     func activateForPaste()
@@ -70,6 +71,16 @@ final class PasteService {
         request?.completion(.failed)
     }
 
+    func applicationDidActivate(processIdentifier: pid_t?) {
+        guard let request = activeRequest, request.application.processIdentifier != processIdentifier else { return }
+        cancelPendingPaste()
+    }
+
+    func writeText(_ text: String) -> Bool {
+        cancelPendingPaste()
+        return verifyWrite(pasteboard.writeText(text, rtf: nil, html: nil, url: nil)) != nil
+    }
+
     func write(_ item: ClipboardItem, plainText: Bool = false) -> Bool {
         writeAndGetChangeCount(item, plainText: plainText) != nil
     }
@@ -77,28 +88,31 @@ final class PasteService {
     private func writeAndGetChangeCount(_ item: ClipboardItem, plainText: Bool) -> Int? {
         cancelPendingPaste()
         // Prepare and validate the entire representation before replacing the clipboard.
-        let success: Bool
+        let version: Int?
         do {
             switch item.kind {
             case .image:
                 guard let data = try item.payloadData(for: "image"),
                     let tiff = ClipboardImage.decode(data)?.tiffRepresentation, !tiff.isEmpty
                 else { return nil }
-                success = pasteboard.writeImage(tiff: tiff)
+                version = pasteboard.writeImage(tiff: tiff)
             case .file:
                 guard !item.fileURLs.isEmpty else { return nil }
-                success = pasteboard.writeFiles(item.fileURLs)
+                version = pasteboard.writeFiles(item.fileURLs)
             default:
                 guard let text = item.text else { return nil }
-                success = try pasteboard.writeText(
+                version = try pasteboard.writeText(
                     text, rtf: plainText ? nil : item.payloadData(for: "rtf"),
                     html: plainText ? nil : item.payloadData(for: "html"), url: plainText ? nil : item.urlString)
             }
         } catch { return nil }
-        // Pin the version before any permission checks or focus changes.
-        let changeCount = pasteboard.changeCount
-        monitor?.ignoreChange(changeCount)
-        return success ? changeCount : nil
+        return verifyWrite(version)
+    }
+
+    private func verifyWrite(_ version: Int?) -> Int? {
+        guard let version, pasteboard.changeCount == version else { return nil }
+        monitor?.ignoreChange(version)
+        return version
     }
 
     /// Never waits for permission: an untrusted process returns immediately with the
@@ -165,7 +179,7 @@ final class PasteService {
         guard isRequestValid(request) else { finish(request, succeeded: false); return }
         if !request.application.isFrontmostForPaste {
             guard attempt < 12 else { finish(request, succeeded: false); return }
-            request.application.activateForPaste()
+            // Allow time for the first activation without reclaiming focus from the user.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
                 self?.deliverPaste(request, attempt: attempt + 1)
             }

@@ -32,20 +32,100 @@ final class PanelInteractionTests: XCTestCase {
         XCTAssertEqual(PanelKeyCommand.resolve(enter, responder: editor, showingActions: false), .paste)
     }
 
-    func testHeldDeleteAndReturnCannotActOnAnotherItemAfterMenuDismissal() throws {
+    func testHeldDeletePinAndReturnCannotActOnAnotherItemAfterMenuDismissal() throws {
         let delete = try key(kVK_ANSI_X, "x", flags: .control)
         XCTAssertEqual(PanelKeyCommand.resolve(delete, responder: nil, showingActions: false), .delete)
         XCTAssertEqual(PanelKeyCommand.resolve(delete, responder: nil, showingActions: true), .passThrough)
+        let pin = try key(kVK_ANSI_Period, ".", flags: .command)
+        XCTAssertEqual(PanelKeyCommand.resolve(pin, responder: nil, showingActions: false), .pin)
+        XCTAssertEqual(PanelKeyCommand.resolve(pin, responder: nil, showingActions: true), .passThrough)
         let repeatedDelete = try key(kVK_ANSI_X, "x", flags: .control, repeatKey: true)
+        let repeatedPin = try key(kVK_ANSI_Period, ".", flags: .command, repeatKey: true)
         let repeatedReturn = try key(kVK_Return, "\r", repeatKey: true)
         for showingActions in [true, false] {
-            for event in [repeatedDelete, repeatedReturn] {
+            for event in [repeatedDelete, repeatedPin, repeatedReturn] {
                 XCTAssertEqual(PanelKeyCommand.resolve(event, responder: nil, showingActions: showingActions), .ignore)
             }
         }
         let down = try key(kVK_DownArrow, "\u{F701}", repeatKey: true)
         XCTAssertEqual(PanelKeyCommand.resolve(down, responder: nil, showingActions: false), .move(1))
         XCTAssertEqual(PanelKeyCommand.resolve(down, responder: nil, showingActions: true), .passThrough)
+    }
+
+    func testUnpinningExpiredEntryRequiresConfirmationAndHeldShortcutSparesNextPin() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        settings.retentionDays = 1
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Cliplet-pin-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(
+            settings: settings, repository: HistoryRepository(directory: directory), maintenanceInterval: nil)
+        let now = Date()
+        let first = store.add(fixtureItem("first", date: now.addingTimeInterval(-260_000), pinned: true))
+        let second = store.add(fixtureItem("second", date: now.addingTimeInterval(-290_000), pinned: true))
+        let state = ClipboardViewState(store: store)
+        XCTAssertEqual(state.selectedID, first)
+        XCTAssertFalse(store.togglePin(first))
+        try store.flush()
+        XCTAssertEqual(
+            try HistoryRepository(directory: directory).load().filter(\.isPinned).map(\.id), [first, second])
+
+        XCTAssertTrue(store.togglePin(first, confirmRemoval: true))
+        XCTAssertEqual(state.selectedID, second)
+        let held = try key(kVK_ANSI_Period, ".", flags: .command, repeatKey: true)
+        XCTAssertEqual(PanelKeyCommand.resolve(held, responder: nil, showingActions: false), .ignore)
+        try store.flush()
+        let saved = try HistoryRepository(directory: directory).load()
+        XCTAssertEqual(saved.map(\.id), [second])
+        XCTAssertTrue(try XCTUnwrap(saved.first).isPinned)
+    }
+
+    func testUnpinAtCapacityRechecksRetentionAndStaleConfirmationCannotRepin() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        settings.maximumItems = 1
+        let first = fixtureItem("first", pinned: true)
+        let second = fixtureItem("second", pinned: true)
+        let store = ClipboardStore(
+            settings: settings, repository: MemoryHistoryRepository(items: [first, second]), maintenanceInterval: nil)
+        XCTAssertFalse(store.togglePin(first.id))
+        XCTAssertTrue(store.items.allSatisfy(\.isPinned))
+        store.delete(second.id)
+        XCTAssertTrue(store.togglePin(first.id, confirmRemoval: true))
+        XCTAssertFalse(try XCTUnwrap(store.items.first).isPinned)
+        XCTAssertTrue(store.togglePin(first.id, confirmRemoval: true))
+        XCTAssertFalse(try XCTUnwrap(store.items.first).isPinned)
+    }
+
+    func testActionMenuClosesWhenItsTargetExpiresAndRejectsStaleInvocations() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        settings.retentionDays = 1
+        var now = Date()
+        let cutoff = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: now))
+        let original = fixtureItem("expires soon", date: cutoff.addingTimeInterval(10))
+        let other = fixtureItem("other", pinned: true)
+        let store = ClipboardStore(
+            settings: settings, repository: MemoryHistoryRepository(items: [original, other]),
+            now: { now }, maintenanceInterval: nil)
+        let state = ClipboardViewState(store: store)
+        state.selectedID = original.id
+        state.toggleActions()
+        let oldMenu = state.actionPresentationID
+        store.rename(other.id, to: "renamed")
+        XCTAssertTrue(state.showActions)
+        now = now.addingTimeInterval(60)
+        store.applyRetentionPolicy()
+        XCTAssertEqual(state.selectedID, other.id)
+        XCTAssertFalse(state.showActions)
+        XCTAssertFalse(state.consumeAction(for: original.id, presentation: oldMenu))
+
+        state.toggleActions()
+        let menu = state.actionPresentationID
+        XCTAssertFalse(state.consumeAction(for: original.id, presentation: menu))
+        XCTAssertFalse(state.consumeAction(for: other.id, presentation: oldMenu))
+        XCTAssertTrue(state.consumeAction(for: other.id, presentation: menu))
+        XCTAssertFalse(state.consumeAction(for: other.id, presentation: menu))
     }
 
     func testShortcutsRequireExactModifiersWithoutInterceptingOtherEditingCommands() throws {
@@ -67,6 +147,66 @@ final class PanelInteractionTests: XCTestCase {
         XCTAssertEqual(PanelKeyCommand.resolve(down, responder: editor, showingActions: false), .move(1))
         let delete = try key(kVK_ANSI_X, "X", flags: [.capsLock, .control])
         XCTAssertEqual(PanelKeyCommand.resolve(delete, responder: editor, showingActions: false), .delete)
+    }
+
+    func testRecordingIsScopedToOneWindowAndStopsOnFocusLoss() async throws {
+        // Simulate key status without putting either window on screen or changing the active app.
+        final class TestWindow: NSWindow {
+            var focused = false
+            override var isKeyWindow: Bool { focused }
+            override func sendEvent(_ event: NSEvent) {}
+        }
+        let app = NSApplication.shared
+        func window() -> TestWindow {
+            let window = TestWindow(
+                contentRect: NSRect(x: -5000, y: -5000, width: 40, height: 20), styleMask: .borderless,
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        func commandA(in window: TestWindow) throws -> NSEvent {
+            let event = try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a",
+                    isARepeat: false, keyCode: UInt16(kVK_ANSI_A)))
+            XCTAssertTrue(event.window === window)
+            return event
+        }
+        let settings = window()
+        let panel = window()
+        let recorder = ShortcutRecorderController()
+        defer {
+            recorder.stop()
+            settings.focused = false
+            settings.close()
+            panel.close()
+        }
+        var captured: [String] = []
+        func start() { recorder.toggle(in: settings) { captured.append($0.displayString) } }
+        start()
+        XCTAssertFalse(recorder.isRecording)
+        settings.focused = true
+        start()
+        XCTAssertTrue(recorder.isRecording)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: panel)
+        app.sendEvent(try commandA(in: panel))
+        XCTAssertTrue(recorder.isRecording)
+        XCTAssertTrue(captured.isEmpty)
+        settings.focused = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: settings)
+        XCTAssertFalse(recorder.isRecording)
+        app.sendEvent(try commandA(in: panel))
+        XCTAssertTrue(captured.isEmpty)
+
+        settings.focused = true
+        start()
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: app)
+        XCTAssertFalse(recorder.isRecording)
+        start()
+        app.sendEvent(try commandA(in: settings))
+        XCTAssertEqual(captured, ["⌘A"])
+        XCTAssertFalse(recorder.isRecording)
     }
 
     func testInvalidStoredShortcutsFallBackWithoutTrappingOrRegisteringOrdinaryTyping() throws {
@@ -169,7 +309,7 @@ final class HistoryLimitTests: XCTestCase {
         repository.save(items) { _ in }
         try repository.flush()
         let store = ClipboardStore(settings: settings, repository: repository, maintenanceInterval: nil)
-        var draft = HistoryLimitDraft(maximum: settings.maximumItems)
+        var draft = HistoryLimitDraft(settings: settings)
         draft.isUnlimited = false
         XCTAssertNil(draft.value)
         draft.text = "2"
@@ -190,7 +330,7 @@ final class HistoryLimitTests: XCTestCase {
         let repository = MemoryHistoryRepository(items: [pin, secondPin, fixtureItem("ordinary")])
         let store = ClipboardStore(settings: settings, repository: repository, maintenanceInterval: nil)
         let original = settings.maximumItems
-        var draft = HistoryLimitDraft(maximum: original)
+        var draft = HistoryLimitDraft(settings: settings)
         for invalid in ["", "-1", "0", "abc", String(Int.max) + "0"] {
             draft.text = invalid
             XCTAssertNil(draft.value)
