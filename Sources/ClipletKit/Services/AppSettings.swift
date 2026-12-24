@@ -33,8 +33,8 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(language.rawValue, forKey: "appLanguage") }
     }
     @Published var isPaused: Bool { didSet { defaults.set(isPaused, forKey: Key.isPaused) } }
-    @Published var retentionDays: Int { didSet { defaults.set(retentionDays, forKey: Key.retentionDays) } }
-    @Published var maximumItems: Int { didSet { defaults.set(maximumItems, forKey: Key.maximumItems) } }
+    @Published var retentionDays: Int { didSet { saveLimit(retentionDays, forKey: Key.retentionDays) } }
+    @Published var maximumItems: Int { didSet { saveLimit(maximumItems, forKey: Key.maximumItems) } }
     @Published var pasteAutomatically: Bool {
         didSet { defaults.set(pasteAutomatically, forKey: Key.pasteAutomatically) }
     }
@@ -70,12 +70,18 @@ final class AppSettings: ObservableObject {
     }
 
     private let defaults: UserDefaults
+    private static let defaultRetentionDays = 90
+    private static let defaultMaximumItems = 10_000
+    private static let defaultExclusions = [
+        "com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password",
+        "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.lastpass.LastPass",
+    ]
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
         defaults.register(defaults: [
-            Key.retentionDays: 90,
-            Key.maximumItems: 10_000,
+            Key.retentionDays: Self.defaultRetentionDays,
+            Key.maximumItems: Self.defaultMaximumItems,
             Key.pasteAutomatically: true,
             Key.preferPlainText: false,
             Key.panelLegibility: 0.0,
@@ -84,15 +90,13 @@ final class AppSettings: ObservableObject {
             Key.hotkeyModifiers: Int(GlobalHotkey.defaultValue.carbonModifiers),
             Key.hotkeyKeyEquivalent: GlobalHotkey.defaultValue.keyEquivalent,
             Key.hotkeyKeyDisplay: GlobalHotkey.defaultValue.keyDisplay,
-            Key.excludedBundleIDs: [
-                "com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password",
-                "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.lastpass.LastPass",
-            ],
+            Key.excludedBundleIDs: Self.defaultExclusions,
         ])
         language = AppLanguage(rawValue: defaults.string(forKey: "appLanguage") ?? "system") ?? .system
         isPaused = defaults.bool(forKey: Key.isPaused)
-        retentionDays = defaults.integer(forKey: Key.retentionDays)
-        maximumItems = defaults.integer(forKey: Key.maximumItems)
+        // integer(forKey:) coerces malformed values to zero, which would expire history after one day.
+        retentionDays = Self.readLimit(defaults, key: Key.retentionDays, minimum: 1) ?? Self.defaultRetentionDays
+        maximumItems = Self.readLimit(defaults, key: Key.maximumItems, minimum: 0) ?? Self.defaultMaximumItems
         pasteAutomatically = defaults.bool(forKey: Key.pasteAutomatically)
         preferPlainText = defaults.bool(forKey: Key.preferPlainText)
         panelLegibility = min(max(defaults.double(forKey: Key.panelLegibility), 0), 1)
@@ -106,9 +110,30 @@ final class AppSettings: ObservableObject {
                 keyEquivalent: defaults.string(forKey: Key.hotkeyKeyEquivalent) ?? "",
                 keyDisplay: defaults.string(forKey: Key.hotkeyKeyDisplay) ?? ""
             ) ?? .defaultValue
-        let exclusions = (defaults.stringArray(forKey: Key.excludedBundleIDs) ?? []).joined(separator: "\n")
+        let exclusions = (defaults.stringArray(forKey: Key.excludedBundleIDs) ?? Self.defaultExclusions)
+            .joined(separator: "\n")
         excludedBundleIDsText = exclusions
         excludedBundleIDs = Set(Self.parseExclusions(exclusions))
+    }
+
+    private static func readLimit(_ defaults: UserDefaults, key: String, minimum: Int) -> Int? {
+        guard let value = defaults.object(forKey: key) as? NSNumber,
+            CFGetTypeID(value) != CFBooleanGetTypeID(), let limit = value as? Int, limit >= minimum
+        else { return nil }
+        return limit
+    }
+
+    private func saveLimit(_ limit: Int, forKey key: String) {
+        // UserDefaults treats true and 1 as equal and may keep the old Boolean type.
+        if let old = defaults.object(forKey: key) as? NSNumber, CFGetTypeID(old) == CFBooleanGetTypeID() {
+            defaults.removeObject(forKey: key)
+        }
+        defaults.set(limit, forKey: key)
+    }
+
+    func excludes(_ identifier: String?) -> Bool {
+        guard let identifier else { return false }
+        return excludedBundleIDs.contains { $0.caseInsensitiveCompare(identifier) == .orderedSame }
     }
 
     private static func parseExclusions(_ text: String) -> [String] {

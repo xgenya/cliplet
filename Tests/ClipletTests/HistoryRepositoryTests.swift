@@ -17,6 +17,94 @@ final class HistoryRepositoryTests: XCTestCase {
         let items: [ClipboardItem]
     }
 
+    func testLinkedHistoryRootCannotOverwriteOrChangePermissionsOfAnotherDirectory() throws {
+        let files = FileManager.default
+        let root = directory.appendingPathComponent("Cliplet", isDirectory: true)
+        let other = directory.appendingPathComponent("Other", isDirectory: true)
+        try files.createDirectory(at: other, withIntermediateDirectories: false)
+        try files.setAttributes([.posixPermissions: 0o750], ofItemAtPath: other.path)
+        let original = try JSONEncoder().encode(Document(items: [fixtureItem("other")]))
+        let metadata = other.appendingPathComponent("history.json")
+        try original.write(to: metadata)
+        try files.createSymbolicLink(at: root, withDestinationURL: other)
+        let repository = HistoryRepository(directory: root)
+        XCTAssertThrowsError(try repository.load())
+        repository.save([fixtureItem("new")]) { _ in }
+        XCTAssertThrowsError(try repository.flush())
+        XCTAssertEqual(try Data(contentsOf: metadata), original)
+        XCTAssertEqual(try files.attributesOfItem(atPath: other.path)[.posixPermissions] as? Int, 0o750)
+    }
+
+    func testDanglingHistoryLinkIsNotTreatedAsFirstLaunch() throws {
+        let files = FileManager.default
+        let missing = directory.appendingPathComponent("unavailable.json")
+        try files.createSymbolicLink(at: historyURL, withDestinationURL: missing)
+        let repository = HistoryRepository(directory: directory)
+        XCTAssertThrowsError(try repository.load())
+        repository.save([fixtureItem()]) { _ in }
+        XCTAssertThrowsError(try repository.flush())
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: historyURL.path), missing.path)
+    }
+
+    func testRedirectedPayloadDirectoryCannotDeleteAnotherHistorysFiles() throws {
+        let files = FileManager.default
+        let repository = HistoryRepository(directory: directory)
+        _ = try repository.load()
+        repository.save([fixtureItem()]) { _ in }
+        try repository.flush()
+        let original = try Data(contentsOf: historyURL)
+        let payloads = directory.appendingPathComponent("Payloads")
+        let other = directory.appendingPathComponent("OtherPayloads")
+        try files.moveItem(at: payloads, to: other)
+        let data = Data([1, 2, 3])
+        let unrelated = other.appendingPathComponent(HistoryRepository.payloadName(for: data))
+        try data.write(to: unrelated)
+        try files.createSymbolicLink(at: payloads, withDestinationURL: other)
+
+        repository.save([fixtureItem("changed", image: Data([4]))]) { _ in }
+        XCTAssertThrowsError(try repository.flush())
+        XCTAssertEqual(try Data(contentsOf: historyURL), original)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: other.path), [unrelated.lastPathComponent])
+        XCTAssertEqual(try Data(contentsOf: unrelated), data)
+        XCTAssertThrowsError(try HistoryRepository(directory: directory).load())
+
+        try files.removeItem(at: payloads)
+        try repository.flush()
+        XCTAssertEqual(try repository.load().first?.payloadData(for: "image"), Data([4]))
+    }
+
+    func testLazyReadAndReloadRejectNonRegularPayloadsEvenWhenReadable() throws {
+        let files = FileManager.default
+        let repository = HistoryRepository(directory: directory)
+        _ = try repository.load()
+        repository.save([fixtureItem(image: Data([9]))]) { _ in }
+        try repository.flush()
+        let item = try XCTUnwrap(repository.load().first)
+        let name = try XCTUnwrap(item.payloadReferences?["image"])
+        let payload = directory.appendingPathComponent("Payloads/\(name)")
+        let moved = directory.appendingPathComponent("moved")
+        try files.moveItem(at: payload, to: moved)
+        try files.createSymbolicLink(at: payload, withDestinationURL: moved)
+        XCTAssertThrowsError(try item.payloadData(for: "image"))
+        XCTAssertThrowsError(try HistoryRepository(directory: directory).load())
+        try files.removeItem(at: payload)
+        try files.createDirectory(at: payload, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try HistoryRepository(directory: directory).load())
+    }
+
+    func testCleanupNeverRecursivelyDeletesDirectoriesWithPayloadNames() throws {
+        let repository = HistoryRepository(directory: directory)
+        _ = try repository.load()
+        let name = HistoryRepository.payloadName(for: Data([0]))
+        let folder = directory.appendingPathComponent("Payloads/\(name)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let nested = folder.appendingPathComponent("keep.txt")
+        try Data([1]).write(to: nested)
+        repository.save([fixtureItem()]) { _ in }
+        try repository.flush()
+        XCTAssertEqual(try Data(contentsOf: nested), Data([1]))
+    }
+
     func testInaccessibleHistoryDirectoryBlocksWritesAfterPermissionsReturn() throws {
         let files = FileManager.default
         let destination = directory.appendingPathComponent("Cliplet", isDirectory: true)

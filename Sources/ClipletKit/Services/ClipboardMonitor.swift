@@ -26,6 +26,7 @@ final class ClipboardMonitor {
     private var activeRecognition: (id: UUID, task: Task<Void, Never>)?
     private var itemsSubscription: AnyCancellable?
     private var pauseSubscription: AnyCancellable?
+    private var exclusionsSubscription: AnyCancellable?
     private let logger = Logger(subsystem: "com.clipboardnative.macos", category: "recognition")
     private var timer: Timer?
     private var lastChangeCount: Int
@@ -62,6 +63,15 @@ final class ClipboardMonitor {
             // Skip copies made since the last paused poll, before a new copy can arrive.
             self?.ignoreCurrentChange()
             Task { @MainActor in self?.resumeIncompleteRecognition() }
+        }
+        exclusionsSubscription = settings.$excludedBundleIDsText.dropFirst().sink { [weak self] _ in
+            // @Published emits before didSet replaces the exclusions. Consume the
+            // old board version while the outgoing privacy rule is still in force.
+            guard let self,
+                self.settings.excludes(self.foreground.bundleIdentifier)
+                    || self.settings.excludes(self.source().bundleIdentifier)
+            else { return }
+            self.ignoreCurrentChange()
         }
     }
 
@@ -131,7 +141,7 @@ final class ClipboardMonitor {
 
     private func allowsCapture(from app: ClipboardSource) -> Bool {
         guard let id = app.bundleIdentifier, !id.isEmpty, id != Bundle.main.bundleIdentifier else { return false }
-        return !settings.excludedBundleIDs.contains(id)
+        return !settings.excludes(id)
     }
 
     private var captureTypes: Set<NSPasteboard.PasteboardType>? {
@@ -232,7 +242,7 @@ final class ClipboardMonitor {
 
     private func needsRecognition(_ item: ClipboardItem) -> Bool {
         item.kind == .image && item.text == nil && item.recognitionCompleted != true
-            && !settings.excludedBundleIDs.contains(item.sourceBundleIdentifier ?? "")
+            && !settings.excludes(item.sourceBundleIdentifier)
     }
 
     private func resumeIncompleteRecognition() {

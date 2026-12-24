@@ -121,6 +121,30 @@ final class ClipboardFormatTests: XCTestCase {
     }
 
     @MainActor
+    func testOCRSkipsExcludedBundleRegardlessOfCaseAndContinuesWithAllowedImages() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        settings.excludedBundleIDsText = "test.Private"
+        var excluded = fixtureItem(image: Data([1]))
+        excluded.sourceBundleIdentifier = "test.private"
+        let allowed = fixtureItem(date: excluded.createdAt.addingTimeInterval(-1), image: Data([2]))
+        let store = ClipboardStore(
+            settings: settings, repository: MemoryHistoryRepository(items: [excluded, allowed]),
+            maintenanceInterval: nil)
+        let recognizer = DeferredImageRecognizer()
+        let monitor = ClipboardMonitor(
+            store: store, settings: settings, pasteboard: MemoryClipboard(), recognizer: recognizer)
+        defer { monitor.stop() }
+        monitor.start()
+        for _ in 0..<200 where await recognizer.inputs.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        await recognizer.finishFirst()
+        try await waitUntil { store.items.first(where: { $0.id == allowed.id })?.recognitionCompleted == true }
+        let inputs = await recognizer.inputs
+        XCTAssertEqual(inputs, [Data([2])])
+        XCTAssertNil(store.items.first(where: { $0.id == excluded.id })?.text)
+    }
+
+    @MainActor
     func testResumedRecognitionOnlyReadsEachFileWhenItsTurnArrives() async throws {
         let (settings, cleanup) = isolatedSettings()
         defer { cleanup() }

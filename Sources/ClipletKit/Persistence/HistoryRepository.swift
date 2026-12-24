@@ -10,6 +10,7 @@ protocol HistoryPersistence: AnyObject {
 
 enum HistoryStorageError: LocalizedError {
     case loadRequired, unsupportedVersion(Int), duplicateIdentifier, invalidPayload, missingPayload, corruptPayload
+    case invalidStoragePath
 
     var errorDescription: String? {
         switch self {
@@ -19,6 +20,7 @@ enum HistoryStorageError: LocalizedError {
         case .invalidPayload: return "History contains an invalid payload reference."
         case .missingPayload: return "A history payload is missing or inaccessible."
         case .corruptPayload: return "A history payload does not match its stored content hash."
+        case .invalidStoragePath: return "A history file or directory has an unexpected type or is a symbolic link."
         }
     }
 }
@@ -62,14 +64,13 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
         try queue.sync {
             canWrite = false
             do {
-                let data: Data
-                do {
-                    data = try Data(contentsOf: historyURL)
-                } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                try Self.validateDirectories(for: payloadDirectory)
+                guard try Self.exists(at: historyURL, expecting: S_IFREG) else {
                     canWrite = true
                     lastError = nil
                     return []
                 }
+                let data = try Data(contentsOf: historyURL)
                 let document = try JSONDecoder().decode(Document.self, from: data)
                 guard document.version == 1 else { throw HistoryStorageError.unsupportedVersion(document.version) }
                 try Self.validateIdentifiers(document.items)
@@ -132,6 +133,8 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
 
     private func commit(_ items: [ClipboardItem]) throws -> [ClipboardItem] {
         try Self.validateIdentifiers(items)
+        try Self.validateDirectories(for: payloadDirectory)
+        _ = try Self.exists(at: historyURL, expecting: S_IFREG)
         let manager = FileManager.default
         try manager.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -164,9 +167,14 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
         // Only collect after the metadata commit. A failed write must keep the old payloads.
         let live = Set(stored.flatMap { Array(($0.payloadReferences ?? [:]).values) })
         do {
+            try Self.validateDirectories(for: payloadDirectory)
             for url in try manager.contentsOfDirectory(at: payloadDirectory, includingPropertiesForKeys: nil) {
-                if Self.isPayloadName(url.lastPathComponent), !live.contains(url.lastPathComponent) {
-                    try manager.removeItem(at: url)
+                guard Self.isPayloadName(url.lastPathComponent), !live.contains(url.lastPathComponent),
+                    try Self.fileType(at: url) == S_IFREG
+                else { continue }
+                // Never recursively remove a directory, even if the entry changes after inspection.
+                if unlink(url.path) != 0, errno != ENOENT {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }
             }
         } catch {
@@ -184,7 +192,6 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
 
     private func validatedItem(_ item: ClipboardItem, requiring supplied: Set<String> = []) throws -> ClipboardItem? {
         var item = item
-        item.payloadDirectory = payloadDirectory
         for (key, name) in item.payloadReferences ?? [:] {
             guard ["image", "rtf", "html"].contains(key), Self.isPayloadName(name) else {
                 throw HistoryStorageError.invalidPayload
@@ -196,16 +203,45 @@ final class HistoryRepository: HistoryPersistence, @unchecked Sendable {
             }
         }
         if item.payloadReferences?.isEmpty == true { item.payloadReferences = nil }
+        item.payloadDirectory = item.payloadReferences == nil ? nil : payloadDirectory
         if item.kind == .image, item.imageData == nil, item.payloadReferences?["image"] == nil { return nil }
         return item
     }
 
-    // fileExists also returns false when a parent directory cannot be traversed.
-    // Only ENOENT permits dropping a reference or creating a new attachment.
+    // A dangling link is not a missing file. Check each component owned by
+    // Cliplet without following links, including when reusing an open repository.
+    private static func fileType(at url: URL) throws -> mode_t? {
+        var info = stat()
+        if lstat(url.path, &info) == 0 { return info.st_mode & S_IFMT }
+        if errno == ENOENT { return nil }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    private static func exists(at url: URL, expecting expected: mode_t) throws -> Bool {
+        guard let type = try fileType(at: url) else { return false }
+        guard type == expected else { throw HistoryStorageError.invalidStoragePath }
+        return true
+    }
+
+    private static func validateDirectories(for payloadDirectory: URL) throws {
+        _ = try exists(at: payloadDirectory.deletingLastPathComponent(), expecting: S_IFDIR)
+        _ = try exists(at: payloadDirectory, expecting: S_IFDIR)
+    }
+
     private static func payloadExists(at url: URL) throws -> Bool {
-        if access(url.path, R_OK) == 0 { return true }
-        guard errno == ENOENT else { throw HistoryStorageError.missingPayload }
-        return false
+        guard try exists(at: url, expecting: S_IFREG) else { return false }
+        guard access(url.path, R_OK) == 0 else { throw HistoryStorageError.missingPayload }
+        return true
+    }
+
+    static func readPayload(named name: String, in directory: URL) throws -> Data {
+        guard isPayloadName(name) else { throw HistoryStorageError.invalidPayload }
+        try validateDirectories(for: directory)
+        let url = directory.appendingPathComponent(name)
+        guard try payloadExists(at: url) else { throw HistoryStorageError.missingPayload }
+        let data = try Data(contentsOf: url)
+        guard payloadName(for: data) == name else { throw HistoryStorageError.corruptPayload }
+        return data
     }
 
     static func payloadName(for data: Data) -> String {

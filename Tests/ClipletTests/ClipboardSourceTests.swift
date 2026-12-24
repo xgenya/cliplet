@@ -4,6 +4,44 @@ import XCTest
 
 final class ClipboardSourceTests: XCTestCase {
     @MainActor
+    func testExclusionsIgnoreCaseAndRemovingOneSkipsUnpolledContent() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        settings.excludedBundleIDsText = "test.Private"
+        let store = ClipboardStore(settings: settings, repository: MemoryHistoryRepository(), maintenanceInterval: nil)
+        let board = MemoryClipboard()
+        let monitor = ClipboardMonitor(
+            store: store, settings: settings, pasteboard: board,
+            source: { ClipboardSource(bundleIdentifier: "test.private", name: "Private") })
+        board.beforeRead = { _, _ in XCTFail("Read a copy made while excluded") }
+        board.setString("excluded", forType: .string)
+        monitor.poll()
+        board.setString("pending", forType: .string)
+        settings.excludedBundleIDsText = ""
+        monitor.poll()
+        XCTAssertTrue(store.items.isEmpty)
+        board.beforeRead = nil
+        board.setString("after removal", forType: .string)
+        monitor.poll()
+        XCTAssertEqual(store.items.compactMap(\.text), ["after removal"])
+    }
+
+    @MainActor
+    func testEditingAnUnrelatedExclusionKeepsAnAllowedCopy() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let store = ClipboardStore(settings: settings, repository: MemoryHistoryRepository(), maintenanceInterval: nil)
+        let board = MemoryClipboard()
+        let monitor = ClipboardMonitor(
+            store: store, settings: settings, pasteboard: board,
+            source: { ClipboardSource(bundleIdentifier: "test.allowed", name: "Editor") })
+        board.setString("pending copy", forType: .string)
+        settings.excludedBundleIDsText = "test.other"
+        monitor.poll()
+        XCTAssertEqual(store.items.compactMap(\.text), ["pending copy"])
+    }
+
+    @MainActor
     func testPollImmediatelyBeforePanelActivationKeepsCopyAndSkipsPanelChanges() async {
         let (settings, cleanup) = isolatedSettings()
         defer { cleanup() }

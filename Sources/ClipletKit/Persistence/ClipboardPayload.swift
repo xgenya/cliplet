@@ -5,12 +5,8 @@ extension ClipboardItem {
         let inline = ["image": imageData, "rtf": rtfData, "html": htmlData][key] ?? nil
         if let inline { return inline }
         guard let name = payloadReferences?[key] else { return nil }
-        guard HistoryRepository.isPayloadName(name), let payloadDirectory else {
-            throw HistoryStorageError.invalidPayload
-        }
-        let data = try Data(contentsOf: payloadDirectory.appendingPathComponent(name))
-        guard HistoryRepository.payloadName(for: data) == name else { throw HistoryStorageError.corruptPayload }
-        return data
+        guard let payloadDirectory else { throw HistoryStorageError.invalidPayload }
+        return try HistoryRepository.readPayload(named: name, in: payloadDirectory)
     }
 
     var resolvedImageData: Data? { try? payloadData(for: "image") }

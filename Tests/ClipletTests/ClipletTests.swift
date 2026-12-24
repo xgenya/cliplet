@@ -57,6 +57,37 @@ final class ClipletTests: XCTestCase {
         XCTAssertEqual(AppSettings(defaults: defaults).excludedBundleIDs, Set(expected))
     }
 
+    @MainActor
+    func testInvalidStoredPreferencesRestoreDefaultsWithoutOverridingExplicitOptOuts() throws {
+        let suite = "Cliplet.Tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = AppSettings(defaults: defaults)
+        defaults.set("invalid", forKey: "excludedBundleIDs")
+        defaults.set("invalid", forKey: "retentionDays")
+        defaults.set(-1, forKey: "maximumItems")
+        let restored = AppSettings(defaults: defaults)
+        XCTAssertFalse(original.excludedBundleIDs.isEmpty)
+        XCTAssertEqual(restored.excludedBundleIDs, original.excludedBundleIDs)
+        XCTAssertEqual(restored.retentionDays, original.retentionDays)
+        XCTAssertEqual(restored.maximumItems, original.maximumItems)
+
+        // Boolean preferences bridge to NSNumber too. Treating true as 1 could delete most entries.
+        defaults.set(true, forKey: "retentionDays")
+        defaults.set(true, forKey: "maximumItems")
+        let flags = AppSettings(defaults: defaults)
+        XCTAssertEqual(flags.retentionDays, original.retentionDays)
+        XCTAssertEqual(flags.maximumItems, original.maximumItems)
+
+        flags.excludedBundleIDsText = ""
+        flags.retentionDays = 1
+        flags.maximumItems = 0
+        let changed = AppSettings(defaults: defaults)
+        XCTAssertTrue(changed.excludedBundleIDs.isEmpty)
+        XCTAssertEqual(changed.retentionDays, 1)
+        XCTAssertEqual(changed.maximumItems, 0)
+    }
+
     func testHashIsStableAndSensitiveToContent() {
         let one = ClipboardItem.hash(parts: [Data("one".utf8)])
         XCTAssertEqual(one, ClipboardItem.hash(parts: [Data("one".utf8)]))
