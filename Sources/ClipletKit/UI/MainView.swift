@@ -140,17 +140,18 @@ struct MainView: View {
 
     @ViewBuilder private var content: some View {
         if viewState.visibleItems.isEmpty {
+            let searching = viewState.hasActiveSearch
             ContentUnavailableView {
                 Label(
-                    viewState.query.isEmpty ? L10n.tr("No Clipboard History") : L10n.tr("No Results"),
-                    systemImage: viewState.query.isEmpty ? "clipboard" : "magnifyingglass")
+                    searching ? L10n.tr("No Results") : L10n.tr("No Clipboard History"),
+                    systemImage: searching ? "magnifyingglass" : "clipboard")
             } description: {
-                if settings.isPaused {
-                    Text(L10n.tr("Clipboard recording is paused. Resume it from the menu bar or Settings."))
-                } else if viewState.query.isEmpty {
-                    Text(L10n.tr("Copy text, links, images, or files to see them here."))
-                } else {
+                if searching {
                     Text(L10n.tr("Try another search or content filter."))
+                } else if settings.isPaused {
+                    Text(L10n.tr("Clipboard recording is paused. Resume it from the menu bar or Settings."))
+                } else {
+                    Text(L10n.tr("Copy text, links, images, or files to see them here."))
                 }
             }
         } else {
@@ -287,9 +288,19 @@ struct MainView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            Image(systemName: settings.isPaused ? "pause.circle.fill" : "clipboard")
-                .foregroundStyle(settings.isPaused ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-            Text(L10n.tr("Clipboard History")).foregroundStyle(.secondary)
+            if viewState.writeFailed {
+                let message = L10n.tr("Couldn’t copy this entry. Try again or choose another.")
+                Label {
+                    Text(message)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                .onAppear { AccessibilityNotification.Announcement(message).post() }
+            } else {
+                Image(systemName: settings.isPaused ? "pause.circle.fill" : "clipboard")
+                    .foregroundStyle(settings.isPaused ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                Text(L10n.tr("Clipboard History")).foregroundStyle(.secondary)
+            }
             Spacer()
             Button {
                 if let item = viewState.selectedItem { onPaste(item) }
@@ -331,10 +342,12 @@ struct MainView: View {
     }
 
     @ViewBuilder private func contextMenu(for item: ClipboardItem) -> some View {
-        Button {
-            onPaste(item)
-        } label: {
-            Label(L10n.tr("Paste to Active App"), systemImage: "arrow.turn.down.left")
+        if settings.pasteAutomatically {
+            Button {
+                onPaste(item)
+            } label: {
+                Label(L10n.tr("Paste to Active App"), systemImage: "arrow.turn.down.left")
+            }
         }
         Button {
             onCopy(item)
@@ -385,14 +398,17 @@ struct MainView: View {
     }
 
     private func actions(for item: ClipboardItem) -> [ClipboardMenuAction] {
-        var actions: [ClipboardMenuAction] = [
-            .init(
-                id: "paste", title: L10n.tr("Paste to Active App"), symbol: "arrow.turn.down.left",
-                keys: ["↵"], group: 0, perform: { onPaste(item) }),
+        var actions: [ClipboardMenuAction] = []
+        if settings.pasteAutomatically {
+            actions.append(
+                .init(
+                    id: "paste", title: L10n.tr("Paste to Active App"), symbol: "arrow.turn.down.left",
+                    keys: ["↵"], group: 0, perform: { onPaste(item) }))
+        }
+        actions.append(
             .init(
                 id: "copy", title: L10n.tr("Copy to Clipboard"), symbol: "clipboard",
-                keys: ["⌘", "↵"], key: .return, modifiers: .command, group: 0, perform: { onCopy(item) }),
-        ]
+                keys: ["⌘", "↵"], key: .return, modifiers: .command, group: 0, perform: { onCopy(item) }))
         if item.linkURL != nil || item.kind == .file {
             actions.append(
                 .init(

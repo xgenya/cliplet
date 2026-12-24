@@ -25,10 +25,13 @@ final class ClipboardStore: ObservableObject {
         self.now = now
         do {
             items = try repository.load().map { item in
-                // Use the same web address for opening, filtering and duplicate detection.
-                guard item.kind != .link, item.linkURL != nil else { return item }
                 var item = item
-                item.kind = .link
+                // Older versions also treated a URL followed by a note as one address.
+                if item.linkURL != nil {
+                    item.kind = .link
+                } else if item.kind == .link {
+                    item.kind = item.text?.detectedClipboardKind ?? .text
+                }
                 return item
             }
             lastCaptureOrder = items.lazy.compactMap(\.captureOrder).max() ?? 0

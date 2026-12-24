@@ -7,10 +7,13 @@ final class ClipboardViewState: ObservableObject {
     @Published var filter: ClipboardKind? { didSet { refresh(store.items) } }
     @Published var selectedID: UUID? {
         didSet {
-            if showActions, oldValue != selectedID { showActions = false }
+            guard oldValue != selectedID else { return }
+            if showActions { showActions = false }
+            if writeFailed { writeFailed = false }
         }
     }
     @Published var showActions = false
+    @Published private(set) var writeFailed = false
     private(set) var actionPresentationID = UUID()
     /// Changes each time the panel opens, so the view can play its entrance.
     @Published private(set) var panelPresentationCount = 0
@@ -36,7 +39,17 @@ final class ClipboardViewState: ObservableObject {
         return visibleItems.first
     }
 
-    func notePanelPresented() { panelPresentationCount += 1 }
+    var hasActiveSearch: Bool { filter != nil || !query.normalizedForClipboard.isEmpty }
+
+    func notePanelPresented() {
+        writeFailed = false
+        panelPresentationCount += 1
+    }
+
+    func noteWriteFailure() {
+        showActions = false
+        writeFailed = true
+    }
 
     func toggleActions() {
         if showActions {

@@ -25,8 +25,8 @@ struct ClipboardRichText {
         }
 
         let parsed = html.flatMap(Self.parseHTML)
-        htmlText = parsed?.text.normalizedForClipboard.nonBlankClipboardText
-        let htmlLinks = parsed.map { Self.normalizedLinks($0.links, in: $0.text) } ?? []
+        htmlText = parsed?.text.nonBlankClipboardText
+        let htmlLinks = parsed?.links ?? []
         rtfLinks = Self.normalizedLinks(rtfLinks, in: rtfText ?? "")
         // Collapse identical representations, never repeated destinations within a representation.
         mappings = (htmlLinks == rtfLinks ? [htmlLinks] : [htmlLinks, rtfLinks]).filter { !$0.isEmpty }
@@ -100,14 +100,12 @@ struct ClipboardRichText {
         {
             root = original
         }
-        let text = NSMutableString()
-        var links: [Link] = []
-
-        func separateBlocks() {
+        func separateBlocks(in text: NSMutableString) {
             if text.length > 0 && !text.hasSuffix("\n") { text.append("\n") }
         }
 
-        func visit(_ node: XMLNode) {
+        var hasTable = false
+        func visit(_ node: XMLNode, into text: NSMutableString, links: inout [Link]) {
             if node.kind == .text {
                 text.append(node.stringValue ?? "")
                 return
@@ -123,19 +121,49 @@ struct ClipboardRichText {
             case "p", "li", "div", "pre", "blockquote", "tr", "h1", "h2", "h3", "h4", "h5", "h6": block = true
             default: block = false
             }
-            if block { separateBlocks() }
+            if block { separateBlocks(in: text) }
             let start = text.length
-            for child in element.children ?? [] { visit(child) }
+            if name == "tr" {
+                hasTable = true
+                var firstCell = true
+                for case let cell as XMLElement in element.children ?? [] {
+                    guard let tag = cell.localName?.lowercased(), tag == "td" || tag == "th" else { continue }
+                    if !firstCell { text.append("\t") }
+                    firstCell = false
+                    // Tidy adds whitespace inside cells. Trim each cell independently,
+                    // then translate its link ranges into the tab-separated row.
+                    let value = NSMutableString()
+                    var cellLinks: [Link] = []
+                    visit(cell, into: value, links: &cellLinks)
+                    for link in normalizedLinks(cellLinks, in: value as String) {
+                        var range = link.range
+                        range.location += text.length
+                        links.append(Link(range: range, destination: link.destination))
+                    }
+                    text.append((value as String).normalizedForClipboard)
+                }
+            } else {
+                for child in element.children ?? [] { visit(child, into: text, links: &links) }
+            }
             if name == "a",
                 let href = element.attributes?.first(where: { $0.localName?.lowercased() == "href" })?.stringValue
             {
                 let target = URL(string: href, relativeTo: base)?.absoluteString ?? href
                 links.append(Link(range: NSRange(location: start, length: text.length - start), destination: target))
             }
-            if block { separateBlocks() }
+            if block { separateBlocks(in: text) }
         }
-        visit(root)
-        return (text as String, links)
+        let text = NSMutableString()
+        var links: [Link] = []
+        visit(root, into: text, links: &links)
+        // Outer tabs can represent empty columns in the first or last row.
+        var trim = CharacterSet.whitespacesAndNewlines
+        if hasTable { trim.remove(charactersIn: "\t") }
+        let raw = text as String
+        return (
+            raw.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: trim),
+            normalizedLinks(links, in: raw)
+        )
     }
 }
 

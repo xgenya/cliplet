@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 @testable import ClipletKit
 
@@ -13,6 +15,41 @@ private final class TestPasteTarget: PasteTarget {
 }
 
 final class PasteServiceTests: XCTestCase {
+    @MainActor
+    func testPanelReceivesWriteResultBeforeActivationAndNoSecondErrorWhenPasteIsCancelled() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let board = MemoryClipboard()
+        board.setString("previous", forType: .string)
+        let target = TestPasteTarget()
+        target.isFrontmostForPaste = false
+        let service = PasteService(
+            settings: settings, pasteboard: board, isTrusted: { true },
+            post: { _ in XCTFail("Unexpected paste") })
+        var writes: [Bool] = []
+        var outcomes: [PasteOutcome] = []
+        func paste(_ item: ClipboardItem) {
+            service.paste(
+                item, into: target,
+                onWrite: { copied in
+                    XCTAssertEqual(target.activations, 0)
+                    writes.append(copied)
+                }, completion: { outcomes.append($0) })
+        }
+        var broken = fixtureItem("unavailable")
+        broken.payloadReferences = ["html": "invalid"]
+        paste(broken)
+        XCTAssertEqual(writes, [false])
+        XCTAssertEqual(outcomes, [.failed])
+        XCTAssertEqual(board.string(forType: .string), "previous")
+        paste(fixtureItem("next"))
+        XCTAssertEqual(target.activations, 1)
+        service.cancelPendingPaste()
+        XCTAssertEqual(writes, [false, true])
+        XCTAssertEqual(outcomes, [.failed, .failed])
+        XCTAssertEqual(board.string(forType: .string), "next")
+    }
+
     @MainActor
     func testNewCopyBeforeFirstVersionCheckIsCapturedAndNeverPasted() async {
         let (settings, cleanup) = isolatedSettings()
@@ -130,6 +167,47 @@ final class PasteServiceTests: XCTestCase {
             XCTAssertEqual(result.pixelsHigh, bitmap.pixelsHigh)
             XCTAssertEqual(result.size.width, size.width, accuracy: 0.01)
             XCTAssertEqual(result.size.height, size.height, accuracy: 0.01)
+        }
+    }
+
+    @MainActor
+    func testTIFFPasteAppliesRotationAndMirroringBeforeWritingPixels() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let board = MemoryClipboard()
+        let service = PasteService(settings: settings, pasteboard: board)
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: 120, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 60, y: 0, width: 60, height: 40))
+        let source = try XCTUnwrap(context.makeImage())
+        for orientation in [CGImagePropertyOrientation.right, .upMirrored] {
+            let input = NSMutableData()
+            let destination = try XCTUnwrap(
+                CGImageDestinationCreateWithData(input, UTType.tiff.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(
+                destination, source,
+                [
+                    kCGImagePropertyOrientation: orientation.rawValue,
+                    kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 72,
+                ] as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+            XCTAssertTrue(service.write(fixtureItem(image: input as Data)))
+            let output = try XCTUnwrap(board.data(forType: .tiff))
+            let result = try XCTUnwrap(NSBitmapImageRep(data: output))
+            if orientation == .right {
+                XCTAssertEqual(result.pixelsWide, 40)
+                XCTAssertEqual(result.pixelsHigh, 120)
+                XCTAssertEqual(result.size, NSSize(width: 40, height: 60))
+            } else {
+                let left = try XCTUnwrap(result.colorAt(x: 1, y: 1)?.usingColorSpace(.sRGB))
+                XCTAssertGreaterThan(left.blueComponent, left.redComponent)
+                XCTAssertEqual(result.size, NSSize(width: 60, height: 40))
+            }
         }
     }
 

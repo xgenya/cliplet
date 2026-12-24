@@ -119,12 +119,15 @@ final class PasteService {
     /// content on the clipboard, so a later grant cannot trigger an unexpected paste.
     func paste(
         _ item: ClipboardItem, into application: (any PasteTarget)?,
+        onWrite: (Bool) -> Void = { _ in },
         completion: @escaping (PasteOutcome) -> Void
     ) {
         observeSettings()
-        guard let version = writeAndGetChangeCount(item, plainText: settings.preferPlainText) else {
-            completion(.failed); return
-        }
+        let version = writeAndGetChangeCount(item, plainText: settings.preferPlainText)
+        // The panel can dismiss after a verified write. A later focus change
+        // cancels the keystroke without turning a successful copy into a write error.
+        onWrite(version != nil)
+        guard let version else { completion(.failed); return }
         guard settings.pasteAutomatically, let application else { completion(.copied); return }
         let trusted = isTrusted()
         guard pasteboard.changeCount == version else { completion(.failed); return }

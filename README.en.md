@@ -68,7 +68,7 @@ Screenshots use synthetic data in an isolated preview mode. Materials vary with 
 The Chinese name “拾片” means picking up fragments. Cliplet makes the things you copy available as reusable pieces of your work, so finding and pasting them feels like a natural continuation of copying.
 
 - **Focused on the clipboard**: Recording, finding, organizing, and reusing copied content define the scope. Each feature serves that workflow.
-- **Small, with no third-party dependencies**: Swift and system frameworks handle the interface, storage, and image recognition. There are no third-party Swift packages or bundled browser runtime. A local Release app bundle occupies approximately **5.5 MiB** on disk, measured with `du -sh build/Cliplet.app`. This covers the app itself, excludes history data, and varies by build.
+- **Small, with no third-party dependencies**: Swift and system frameworks handle the interface, storage, and image recognition. There are no third-party Swift packages or bundled browser runtime. A local Release app bundle occupies approximately **5.9 MiB** on disk, measured with `du -sh build/Cliplet.app`. This covers the app itself, excludes history data, and varies by build.
 - **Fewer interruptions**: Stay in the menu bar until needed. Search, select, and paste from one compact floating window, then return to your work.
 - **Content first**: Summaries and previews help identify entries; source, type, and time provide context. Visual hierarchy supports finding content, and common actions are available from the keyboard.
 - **At home on macOS**: SwiftUI, AppKit, and native controls provide familiar windows, menus, and shortcuts, with an appearance that evolves with the system.
@@ -116,6 +116,8 @@ The resulting app is at `build/Cliplet.app`. You can copy it to your Application
 
 Automatic pasting requires granting Cliplet access in **System Settings → Privacy & Security → Accessibility**. Without this permission, you can still press **⌘↩** to copy an entry, switch to the destination app, and press **⌘V** to paste manually.
 
+If Cliplet can’t write an entry to the clipboard, the panel stays open and shows a message at the bottom. If a rich text attachment is damaged, turn on **Prefer Plain Text** and try again.
+
 The global shortcut, app exclusions, and history retention policy are configurable in Cliplet settings.
 
 ### Keyboard shortcuts
@@ -140,7 +142,7 @@ Except for the global shortcut, these shortcuts apply within the history window.
 
 Cliplet does not upload clipboard content or provide cloud sync. Text and QR code recognition runs entirely on your device.
 
-Apple Passwords, Keychain Access, 1Password, Bitwarden, and LastPass are excluded by default. Cliplet also skips clipboard data carrying supported sensitive-type markers. You can add excluded apps in settings.
+Apple Passwords, Keychain Access, 1Password, Bitwarden, and LastPass are excluded by default. Cliplet also skips clipboard data carrying supported sensitive-type markers. You can exclude more apps in Settings. Cliplet matches bundle IDs regardless of capitalization. When you remove an exclusion, Cliplet skips any pending copy made while the app was excluded.
 
 Cliplet estimates the source from the foreground app. When you switch apps, it may skip a copy if either app is excluded or the source is unclear. Background apps can still write to the clipboard, so pause recording when handling sensitive information.
 
@@ -152,7 +154,7 @@ The production app stores history metadata and attachments at:
 
 **History files are not separately encrypted.** Configure retention and entry limits to suit your needs, and delete content you do not want to keep.
 
-Cliplet reads version 1 history from this directory only. If loading fails or multiple entries share an ID, it preserves the file and blocks writes.
+Cliplet reads version 1 history from this directory only. The history directory, `history.json`, `Payloads`, and referenced attachments must not be symbolic links. If loading fails or multiple entries share an ID, Cliplet preserves the file and blocks writes. Restart Cliplet after fixing the issue.
 
 In Settings, click Apply to save the retention period and entry limit together. Cliplet shows how many unpinned entries it would delete and asks for confirmation. It also asks before unpinning an entry that would be deleted immediately.
 

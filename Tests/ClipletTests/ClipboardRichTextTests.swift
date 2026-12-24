@@ -60,6 +60,65 @@ final class ClipboardRichTextTests: XCTestCase {
         }
     }
 
+    func testLegacyMultilineLinkReturnsToTextFilterAndKeepsItsPinOnRecapture() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let note = "https://example.test/page\nSome notes"
+        var old = fixtureItem(note, pinned: true)
+        old.kind = .link
+        old.customName = "Reference"
+        let store = ClipboardStore(
+            settings: settings, repository: MemoryHistoryRepository(items: [old]), maintenanceInterval: nil)
+        let state = ClipboardViewState(store: store)
+        state.filter = .link
+        XCTAssertTrue(state.visibleItems.isEmpty)
+        state.filter = .text
+        XCTAssertEqual(state.selectedID, old.id)
+        XCTAssertEqual(store.add(fixtureItem(note)), old.id)
+        XCTAssertEqual(store.items.count, 1)
+        XCTAssertEqual(store.items.first?.customName, old.customName)
+        XCTAssertTrue(try XCTUnwrap(store.items.first).isPinned)
+    }
+
+    func testHTMLTableFallbackSeparatesColumnsIncludingEmptyCellsAndKeepsOriginalMarkup() async throws {
+        try withClipboard { board, monitor, store, paste, _ in
+            let html = """
+                <table>
+                  <thead><tr><th>项目</th><th>数量</th><th>备注</th></tr></thead>
+                  <tbody>
+                    <tr><td>A</td><td>12</td><td><b>OK</b></td></tr>
+                    <tr><td>B</td><td></td><td>pending</td></tr>
+                  </tbody>
+                </table>
+                """
+            board.clearContents()
+            XCTAssertTrue(board.setData(Data(html.utf8), forType: .html))
+            monitor.poll()
+            let item = try XCTUnwrap(store.items.first)
+            XCTAssertTrue(paste.write(item, plainText: true))
+            XCTAssertEqual(board.string(forType: .string), "项目\t数量\t备注\nA\t12\tOK\nB\t\tpending")
+            XCTAssertTrue(paste.write(item))
+            XCTAssertEqual(board.data(forType: .html), Data(html.utf8))
+        }
+    }
+
+    func testTableLinksKeepTheirColumnAndOuterEmptyCellsSurvivePlainTextExtraction() {
+        let address = "https://example.test/item"
+        func parse(_ first: String, _ second: String) -> ClipboardRichText {
+            let table = "<table><tr><td></td><td>\(first)</td><td>\(second)</td><td></td></tr></table>"
+            return ClipboardRichText(rtf: nil, html: Data(table.utf8))
+        }
+        let link = "<a href=\"\(address)\">Open</a>"
+        let left = parse(link, "Open")
+        let right = parse("Open", link)
+        XCTAssertEqual(left.htmlText, "\tOpen\tOpen\t")
+        XCTAssertEqual(right.htmlText, left.htmlText)
+        let normalized = "Open\tOpen"
+        XCTAssertNotEqual(left.contentHash(normalized, url: nil), right.contentHash(normalized, url: nil))
+        let only = parse("", link)
+        XCTAssertEqual(only.embeddedWebAddress(for: "Open"), address)
+    }
+
     func testHTMLFallbackSeparatesBlocksAndKeepsExplicitLineBreaks() async throws {
         try withClipboard { board, monitor, store, paste, _ in
             let html = "<ol><li>first</li><li>sec<b>ond</b></li></ol><p>third<br><br>fourth</p><p>last</p>"

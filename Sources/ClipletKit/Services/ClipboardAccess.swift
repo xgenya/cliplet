@@ -13,12 +13,26 @@ enum ClipboardImage {
         else { return nil }
         // CGImage only carries the pixel dimensions. Preserve the source's
         // logical size when AppKit generates a TIFF for the destination app.
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         var size = NSSize.zero
-        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        if let properties,
             let x = properties[kCGImagePropertyDPIWidth] as? CGFloat, x.isFinite, x > 0,
             let y = properties[kCGImagePropertyDPIHeight] as? CGFloat, y.isFinite, y > 0
         {
             size = NSSize(width: CGFloat(image.width) * 72 / x, height: CGFloat(image.height) * 72 / y)
+        }
+        // ImageIO exposes unrotated pixels. AppKit applies the orientation when
+        // reading the original bytes, but leaves the DPI axes unswapped.
+        if let raw = properties?[kCGImagePropertyOrientation] as? UInt32,
+            let orientation = CGImagePropertyOrientation(rawValue: raw), orientation != .up
+        {
+            guard let oriented = NSBitmapImageRep(data: data)?.cgImage else { return nil }
+            switch orientation {
+            case .left, .leftMirrored, .right, .rightMirrored:
+                size = NSSize(width: size.height, height: size.width)
+            default: break
+            }
+            return NSImage(cgImage: oriented, size: size)
         }
         return NSImage(cgImage: image, size: size)
     }

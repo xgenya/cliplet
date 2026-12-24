@@ -12,6 +12,7 @@
 
 ### Changed
 
+- Large histories now search in parallel while preserving the displayed order.
 - Cliplet requires macOS 26 or later and reads only version 1 history from its current data directory.
   Older directories and unversioned files are left untouched.
 - The retention period and entry limit take effect together on Apply. Cliplet asks before deleting entries
@@ -29,6 +30,12 @@
 
 ### Fixed
 
+- App exclusions ignore bundle ID capitalization. Removing an exclusion skips pending copies from that app.
+- Invalid saved preferences fall back to the default app exclusions and history limits.
+- History storage rejects symbolic links and skips directories when removing unused attachments.
+- Failed clipboard writes keep the panel open and show a message. An empty type filter shows “No Results”.
+- HTML tables keep column breaks and empty cells in plain text. Older multiline notes leave the Links filter.
+- Pasting a rotated or mirrored TIFF preserves its orientation and point dimensions.
 - An inaccessible attachment directory now stops history loading and protects the saved history from replacement.
 - Resuming recording skips copies made while recording was paused, even between polls.
 - If the clipboard changes during a read, Cliplet checks the new copy's privacy markers on the next poll.

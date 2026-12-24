@@ -38,6 +38,7 @@
 "Copy Text from Image or QR" = "Copy Text from Image or QR";
 "Copy text, links, images, or files to see them here." = "Copy text, links, images, or files to see them here.";
 "Copy to Clipboard" = "Copy to Clipboard";
+"Couldn’t copy this entry. Try again or choose another." = "Couldn’t copy this entry. Try again or choose another.";
 "Cut" = "Cut";
 "Delete" = "Delete";
 "Delete Entry" = "Delete Entry";

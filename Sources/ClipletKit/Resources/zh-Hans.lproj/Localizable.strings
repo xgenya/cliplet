@@ -38,6 +38,7 @@
 "Copy Text from Image or QR" = "复制图片或二维码中的文字";
 "Copy text, links, images, or files to see them here." = "复制文本、链接、图片或文件后，即可在这里查看。";
 "Copy to Clipboard" = "复制到剪贴板";
+"Couldn’t copy this entry. Try again or choose another." = "无法复制这条记录。请重试或选择其他记录。";
 "Cut" = "剪切";
 "Delete" = "删除";
 "Delete Entry" = "删除条目";

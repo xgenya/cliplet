@@ -352,8 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func paste(_ item: ClipboardItem) {
-        closePanel()
-        pasteService.paste(item, into: previousApplication) { [weak self] outcome in
+        pasteService.paste(item, into: previousApplication, onWrite: handleClipboardWrite) { [weak self] outcome in
             guard let self, outcome != .failed else { return }
             self.store.markUsed(item.id)
             if outcome == .needsAccessibility { self.showAccessibilityHintOnce() }
@@ -389,14 +388,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func copy(_ item: ClipboardItem) {
-        if pasteService.write(item, plainText: settings.preferPlainText) {
-            store.markUsed(item.id)
-            closePanel()
-        }
+        let copied = pasteService.write(item, plainText: settings.preferPlainText)
+        if copied { store.markUsed(item.id) }
+        handleClipboardWrite(copied)
     }
 
     private func copyText(_ text: String) {
-        if pasteService.writeText(text) { closePanel() }
+        handleClipboardWrite(pasteService.writeText(text))
+    }
+
+    private func handleClipboardWrite(_ copied: Bool) {
+        if copied {
+            closePanel()
+        } else {
+            viewState.noteWriteFailure()
+        }
     }
 
     private func rename(_ item: ClipboardItem) {

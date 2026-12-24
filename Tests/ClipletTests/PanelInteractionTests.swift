@@ -5,6 +5,43 @@ import XCTest
 
 @MainActor
 final class PanelInteractionTests: XCTestCase {
+    func testWriteFailureKeepsCurrentSelectionUntilUserMovesOrReopensPanel() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let store = ClipboardStore(settings: settings, repository: MemoryHistoryRepository(), maintenanceInterval: nil)
+        store.add(fixtureItem("one"))
+        store.add(fixtureItem("two"))
+        let state = ClipboardViewState(store: store)
+        let original = state.selectedID
+        state.toggleActions()
+        state.noteWriteFailure()
+        XCTAssertTrue(state.writeFailed)
+        XCTAssertFalse(state.showActions)
+        XCTAssertEqual(state.selectedID, original)
+        state.select(offset: 1)
+        XCTAssertNotEqual(state.selectedID, original)
+        XCTAssertFalse(state.writeFailed)
+        state.noteWriteFailure()
+        state.notePanelPresented()
+        XCTAssertFalse(state.writeFailed)
+    }
+
+    func testAnEmptyTypeFilterShowsNoResultsEvenWithoutKeywords() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let store = ClipboardStore(settings: settings, repository: MemoryHistoryRepository(), maintenanceInterval: nil)
+        store.add(fixtureItem())
+        let state = ClipboardViewState(store: store)
+        state.query = "  \r\n"
+        XCTAssertFalse(state.hasActiveSearch)
+        state.filter = .image
+        XCTAssertTrue(state.hasActiveSearch)
+        XCTAssertTrue(state.visibleItems.isEmpty)
+        state.filter = nil
+        state.query = "missing"
+        XCTAssertTrue(state.hasActiveSearch)
+    }
+
     private func key(
         _ code: Int, _ text: String, flags: NSEvent.ModifierFlags = [], repeatKey: Bool = false
     ) throws -> NSEvent {
