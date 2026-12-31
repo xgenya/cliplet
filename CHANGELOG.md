@@ -2,13 +2,15 @@
 
 ## Unreleased
 
+## 0.1.0 — 2026-12-31
+
 ### Added
 
 - Isolated development identity, settings and history directory.
 - Strict concurrency checks, formatting checks and MIT license.
 - A versioned history fixture, interruption recovery tests and performance measurements.
 - Clean packaging and launch checks on macOS 26.
-- Manual signed-release workflow with notarization, checksums and symbol archives.
+- GitHub Releases with an ad-hoc signed ZIP and SHA-256 checksum. Actions archives the debug symbols separately.
 
 ### Changed
 

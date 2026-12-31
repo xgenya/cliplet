@@ -1,5 +1,7 @@
-name: Prepare signed release
+name: Publish Cliplet release
 on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       tag:
@@ -9,64 +11,74 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: signed-release
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   prepare:
+    if: ${{ !github.event.deleted }}
     runs-on: macos-26
-    environment: release
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       BUILD_NUMBER: ${{ github.run_number }}
+    outputs:
+      tag_oid: ${{ steps.tag.outputs.oid }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', inputs.tag) }}
           fetch-depth: 0
           persist-credentials: false
       - name: Validate requested tag
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          test "$RELEASE_TAG" = "v$(cat VERSION)"
-          test "$(git describe --tags --exact-match HEAD)" = "$RELEASE_TAG"
-      - name: Sign, notarize and archive
+        id: tag
         shell: bash
-        env:
-          CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_CERTIFICATE_BASE64 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
-          SIGNING_IDENTITY: ${{ secrets.SIGNING_IDENTITY }}
-          NOTARY_KEY_BASE64: ${{ secrets.NOTARY_KEY_BASE64 }}
-          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
-          set -euo pipefail
-          : "${CERTIFICATE_BASE64:?Configure release secrets}"
-          : "${CERTIFICATE_PASSWORD:?Configure certificate password}"
-          : "${SIGNING_IDENTITY:?Configure signing identity}"
-          : "${NOTARY_KEY_BASE64:?Configure notarization key}"
-          : "${NOTARY_KEY_ID:?Configure key ID}"
-          : "${NOTARY_ISSUER_ID:?Configure issuer ID}"
-          export SIGNING_KEYCHAIN="$RUNNER_TEMP/cliplet-signing.keychain-db"
-          export NOTARY_KEYCHAIN_PROFILE=cliplet-release
-          keychain_password=$(openssl rand -hex 24)
-          echo "::add-mask::$keychain_password"
-          trap 'security delete-keychain "$SIGNING_KEYCHAIN" || true; rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"' EXIT
-          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
-          chmod 600 "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
-          security create-keychain -p "$keychain_password" "$SIGNING_KEYCHAIN"
-          security set-keychain-settings -lut 3600 "$SIGNING_KEYCHAIN"
-          security unlock-keychain -p "$keychain_password" "$SIGNING_KEYCHAIN"
-          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -k "$SIGNING_KEYCHAIN" -t cert -f pkcs12 -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$SIGNING_KEYCHAIN"
-          security list-keychains -d user -s "$SIGNING_KEYCHAIN"
-          xcrun notarytool store-credentials "$NOTARY_KEYCHAIN_PROFILE" --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --keychain "$SIGNING_KEYCHAIN"
-          make release
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$RELEASE_TAG" = "v$(cat VERSION)"
+          oid="$(git rev-parse --verify "refs/tags/$RELEASE_TAG")"
+          echo "oid=$oid" >> "$GITHUB_OUTPUT"
+      - name: Test, sign ad hoc and verify the release archive
+        run: make release
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: signed-release-${{ inputs.tag }}
+          name: cliplet-${{ env.RELEASE_TAG }}
           path: build/releases/
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cliplet-${{ env.RELEASE_TAG }}
+          path: artifacts
+      - name: Verify tag and publish the ZIP and checksum
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_OID: ${{ needs.prepare.outputs.tag_oid }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          cd "artifacts/$version"
+          archive="Cliplet-$version.zip"
+          sha256sum "$archive" | diff - SHA256SUMS
+          remote_oid="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)"
+          if [[ "$remote_oid" != "$TAG_OID" ]]; then
+            echo "::error::Tag $RELEASE_TAG changed during the build"
+            exit 1
+          fi
+          docs="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$RELEASE_TAG"
+          gh release create "$RELEASE_TAG" "$archive" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Cliplet $RELEASE_TAG" \
+            --generate-notes --notes "macOS 26+ · Apple Silicon · Ad-hoc signed, without Apple notarization.
+
+          [安装与校验]($docs/README.md#安装) · [Installation and verification]($docs/README.en.md#installation)"

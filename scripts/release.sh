@@ -5,38 +5,43 @@ cd "$ROOT_DIR"
 VERSION="$(<VERSION)"
 [[ "$VERSION" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || { print -u2 'Invalid VERSION'; exit 2; }
 [[ -z "$(git status --porcelain)" ]] || { print -u2 'Release requires a clean checkout'; exit 2; }
-[[ "$(git describe --tags --exact-match HEAD)" == "v$VERSION" ]] || { print -u2 'HEAD tag must match VERSION'; exit 2; }
-: "${SIGNING_IDENTITY:?Set a Developer ID Application signing identity}"
-[[ "$SIGNING_IDENTITY" != - ]] || { print -u2 'Release requires Developer ID signing'; exit 2; }
-: "${NOTARY_KEYCHAIN_PROFILE:?Set a notarytool keychain profile}"
-NOTARY_OPTIONS=(--keychain-profile "$NOTARY_KEYCHAIN_PROFILE")
-if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then NOTARY_OPTIONS+=(--keychain "$SIGNING_KEYCHAIN"); fi
-make check
-./scripts/build-app.sh release
-python3 scripts/smoke-app.py build/Cliplet.app
-python3 scripts/check-binary.py build/Cliplet.app/Contents/MacOS/Cliplet build/symbols/Cliplet.dSYM
-ARCHITECTURES="$(lipo -archs build/Cliplet.app/Contents/MacOS/Cliplet)"
-[[ "$ARCHITECTURES" == arm64 ]] || { print -u2 'Release must contain only arm64'; exit 1; }
+if [[ "$(git rev-parse --verify --quiet "refs/tags/v$VERSION^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+    print -u2 "Release requires tag v$VERSION on HEAD"
+    exit 2
+fi
 OUTPUT_DIR="$ROOT_DIR/build/releases/$VERSION"
 [[ ! -e "$OUTPUT_DIR" ]] || { print -u2 'Release output already exists; preserve or move it first'; exit 2; }
-mkdir -p "$OUTPUT_DIR"
-ARCHIVE="$OUTPUT_DIR/Cliplet-$VERSION.zip"
-ditto -c -k --sequesterRsrc --keepParent build/Cliplet.app "$ARCHIVE"
-xcrun notarytool submit "$ARCHIVE" "${NOTARY_OPTIONS[@]}" --wait
-xcrun stapler staple build/Cliplet.app
-xcrun stapler validate build/Cliplet.app
-spctl --assess --type execute --verbose build/Cliplet.app
-rm "$ARCHIVE"
-ditto -c -k --sequesterRsrc --keepParent build/Cliplet.app "$ARCHIVE"
-ditto -c -k --keepParent build/symbols/Cliplet.dSYM "$OUTPUT_DIR/Cliplet-$VERSION.dSYM.zip"
+
+make check
+# Isolate the ad-hoc build from the developer's locally signed Cliplet.app.
+mkdir -p "${OUTPUT_DIR:h}"
+WORK_DIR="$(mktemp -d "${OUTPUT_DIR:h}/.cliplet-release.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
+SIGNING_IDENTITY=- ./scripts/build-app.sh release "$WORK_DIR"
+
+ARTIFACTS="$WORK_DIR/artifacts"
+mkdir "$ARTIFACTS"
+ARCHIVE="Cliplet-$VERSION.zip"
+ditto -c -k --sequesterRsrc --keepParent "$WORK_DIR/Cliplet.app" "$ARTIFACTS/$ARCHIVE"
+ditto -x -k "$ARTIFACTS/$ARCHIVE" "$WORK_DIR/unpacked"
+APP="$WORK_DIR/unpacked/Cliplet.app"
+SYMBOLS="$WORK_DIR/symbols/Cliplet.dSYM"
+codesign --verify --deep --strict "$APP"
+codesign -dv "$APP" 2>&1 | grep -Fx 'Signature=adhoc'
+python3 scripts/check-binary.py "$APP/Contents/MacOS/Cliplet" "$SYMBOLS"
+python3 scripts/smoke-app.py "$APP"
+
+# Only the application ZIP and its checksum are attached to the GitHub release.
+(cd "$ARTIFACTS" && shasum -a 256 "$ARCHIVE" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+ditto -c -k --keepParent "$SYMBOLS" "$ARTIFACTS/Cliplet-$VERSION.dSYM.zip"
 {
     print "version=$VERSION"
-    print "build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/Cliplet.app/Contents/Info.plist)"
+    print "build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
     print "commit=$(git rev-parse HEAD)"
-    print "architectures=$ARCHITECTURES"
+    print "architectures=$(lipo -archs "$APP/Contents/MacOS/Cliplet")"
     xcodebuild -version
-    xcrun dwarfdump --uuid build/Cliplet.app/Contents/MacOS/Cliplet
-    xcrun dwarfdump --uuid build/symbols/Cliplet.dSYM
-} > "$OUTPUT_DIR/build-info.txt"
-(cd "$OUTPUT_DIR" && shasum -a 256 ./*.zip > SHA256SUMS)
-print "Signed, notarized release artifacts: $OUTPUT_DIR"
+    xcrun dwarfdump --uuid "$APP/Contents/MacOS/Cliplet"
+    xcrun dwarfdump --uuid "$SYMBOLS"
+} > "$ARTIFACTS/build-info.txt"
+mv "$ARTIFACTS" "$OUTPUT_DIR"
+print "Ad-hoc release artifacts: $OUTPUT_DIR"

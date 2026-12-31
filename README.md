@@ -92,7 +92,22 @@ Cliplet 是独立项目，与 Raycast 无隶属关系。这里的参考指使用
 | --- | --- |
 | 系统 | macOS 26 或更新版本 |
 | 硬件 | Apple Silicon Mac（M1 及更新机型），不支持 Intel Mac |
-| 构建工具 | Xcode 26+，包含 Swift 6.2+ 和命令行工具 |
+| 仅从源码构建时需要 | Xcode 26+，包含 Swift 6.2+ 和命令行工具 |
+
+### 从 GitHub Releases 安装
+
+1. 在 [GitHub Releases](https://github.com/xgenya/cliplet/releases) 的同一版本下下载 `Cliplet-<版本号>.zip` 和 `SHA256SUMS`。将两个文件保存在同一目录，保留原文件名。
+2. 在终端进入下载目录，校验 ZIP 的 SHA-256。如果文件保存在默认的「下载」目录，运行以下命令。
+
+   ```bash
+   cd ~/Downloads
+   shasum -a 256 -c SHA256SUMS
+   ```
+
+   确认对应的 ZIP 显示 `OK`。如果校验失败，请停止安装，重新下载这两个文件。
+3. 解压 ZIP，将 `Cliplet.app` 拖到「应用程序」文件夹，然后双击打开。
+
+发布包使用 **Ad-hoc 签名**，未经 Apple 公证。若 macOS 首次打开时提示无法验证开发者，请先确认下载来源和校验结果，再前往「系统设置 → 隐私与安全性」，点按「仍要打开」并按提示确认。详见 [Apple 的安全打开指南](https://support.apple.com/zh-cn/102445)。
 
 ### 从源码构建
 
@@ -105,7 +120,7 @@ make app
 open build/Cliplet.app
 ```
 
-构建产物为 `build/Cliplet.app`，可将其复制到“应用程序”目录。本地构建默认使用 ad-hoc 签名，不需要 Apple Developer 证书，也不会自动进行 Apple 公证。
+构建产物为 `build/Cliplet.app`，可将其复制到「应用程序」目录。`make app` 会沿用环境变量 `SIGNING_IDENTITY` 指定的证书，未设置时使用 Ad-hoc 签名。
 
 ## 使用
 
@@ -115,6 +130,8 @@ open build/Cliplet.app
 4. 对于常用内容，按 **⌘K** 打开操作面板，置顶或重命名条目。
 
 自动粘贴需要在「系统设置 → 隐私与安全性 → 辅助功能」中授权 Cliplet。未授权时仍可使用 **⌘↩** 将条目复制到剪贴板，再回到目标应用按 **⌘V** 手动粘贴。
+
+更新 Ad-hoc 签名的版本后，如果自动粘贴失效，请在「辅助功能」中重新授权 Cliplet。
 
 如果写入剪贴板失败，窗口会保持打开并在底部提示。遇到富文本附件损坏时，可开启“优先使用纯文本”后重试。
 
@@ -177,7 +194,10 @@ open "build/Cliplet Dev.app"
 | `make package-test` | 构建应用并检查打包、移动后的启动行为 |
 | `make performance` | 运行 Release 模式性能测试 |
 | `make app` | 构建并打包 Release 应用 |
+| `make release` | 在本地生成并验证 Ad-hoc 发布包，输出到 `build/releases/<版本号>/` |
 | `make run-app` / `make run-dev-app` | 构建并启动应用，自动替换正在运行的旧版本 |
+
+`make release` 要求工作区干净，且 `HEAD` 对应标签 `v<VERSION>`。推送与 `VERSION` 文件匹配的标签（如 `v0.1.0`）会触发 [Publish Cliplet release](https://github.com/xgenya/cliplet/actions/workflows/release.yml)，验证通过后自动创建 GitHub Release。也可在 Actions 中手动指定已有标签。发布流程无需 Apple 证书或公证密钥。
 
 仅调试界面时，可使用演示模式。该模式使用合成数据，不读取真实历史，也不监听系统剪贴板：
 

@@ -92,7 +92,22 @@ The history window uses AppKit’s `NSGlassEffectView` and the action panel uses
 | --- | --- |
 | System | macOS 26 or later |
 | Hardware | Apple Silicon Mac (M1 or later); Intel Macs are not supported |
-| Build tools | Xcode 26+ with Swift 6.2+ and command-line tools |
+| Source builds only | Xcode 26+ with Swift 6.2+ and command-line tools |
+
+### Install from GitHub Releases
+
+1. Download `Cliplet-<version>.zip` and `SHA256SUMS` from the same [GitHub release](https://github.com/xgenya/cliplet/releases). Keep both files in the same folder with their original names.
+2. In Terminal, verify the ZIP’s SHA-256 checksum from that folder. These commands assume you saved both files in Downloads.
+
+   ```bash
+   cd ~/Downloads
+   shasum -a 256 -c SHA256SUMS
+   ```
+
+   Check that the ZIP you downloaded shows `OK`. If verification fails, stop and download both files again.
+3. Unzip the archive, drag `Cliplet.app` to Applications, and double-click it to open it.
+
+Release builds use **ad-hoc signing** and have no Apple notarization. If macOS can't verify the developer on first launch, confirm that you trust the download source and that the checksum matches. Then go to **System Settings → Privacy & Security**, click **Open Anyway**, and confirm. See [Apple’s guide to safely opening apps](https://support.apple.com/en-us/102445).
 
 ### Build from source
 
@@ -105,7 +120,7 @@ make app
 open build/Cliplet.app
 ```
 
-The resulting app is at `build/Cliplet.app`. You can copy it to your Applications folder. Local builds use ad-hoc signing by default, require no Apple Developer certificate, and are not automatically notarized by Apple.
+You can copy `build/Cliplet.app` to Applications. `make app` uses the certificate specified by the `SIGNING_IDENTITY` environment variable and defaults to ad-hoc signing when it is unset.
 
 ## Usage
 
@@ -115,6 +130,8 @@ The resulting app is at `build/Cliplet.app`. You can copy it to your Application
 4. Press **⌘K** to open the action panel and pin or rename frequently used entries.
 
 Automatic pasting requires granting Cliplet access in **System Settings → Privacy & Security → Accessibility**. Without this permission, you can still press **⌘↩** to copy an entry, switch to the destination app, and press **⌘V** to paste manually.
+
+If automatic pasting stops working after you update an ad-hoc build, grant Cliplet Accessibility access again.
 
 If Cliplet can’t write an entry to the clipboard, the panel stays open and shows a message at the bottom. If a rich text attachment is damaged, turn on **Prefer Plain Text** and try again.
 
@@ -177,7 +194,10 @@ Common commands:
 | `make package-test` | Build the app and verify packaging and launch after relocation |
 | `make performance` | Run performance tests in Release mode |
 | `make app` | Build and package the Release app |
+| `make release` | Build and verify an ad-hoc release locally in `build/releases/<version>/` |
 | `make run-app` / `make run-dev-app` | Build and launch the app, replacing a running older copy |
+
+`make release` requires a clean checkout with `HEAD` tagged `v<VERSION>`. Pushing a tag that matches the `VERSION` file (for example, `v0.1.0`) triggers [Publish Cliplet release](https://github.com/xgenya/cliplet/actions/workflows/release.yml), which creates a GitHub Release after verification. You can also run the workflow manually with an existing tag. No Apple certificate or notarization credentials are required.
 
 For interface work, use preview mode. It uses synthetic data, does not read your real history, and does not monitor the system clipboard:
 
