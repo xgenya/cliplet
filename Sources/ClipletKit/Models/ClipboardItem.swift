@@ -5,7 +5,6 @@ enum ClipboardKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case text, link, email, color, image, file
 
     var id: String { rawValue }
-
 }
 
 struct ClipboardItem: Codable, Identifiable, Hashable, Sendable {
@@ -39,6 +38,9 @@ struct ClipboardItem: Codable, Identifiable, Hashable, Sendable {
         case sourceBundleIdentifier, sourceApplicationName, isPinned, useCount, contentHash, customName
         case payloadReferences, recognitionCompleted, urlString, embeddedURLString, captureOrder
     }
+
+    /// A file's path and an image's OCR result are not the content of a text paste.
+    var supportsPlainText: Bool { kind != .image && kind != .file && text != nil }
 
     var linkURL: URL? {
         guard kind != .image, kind != .file else { return nil }

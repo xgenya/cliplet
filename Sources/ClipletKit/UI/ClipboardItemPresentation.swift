@@ -40,21 +40,10 @@ extension ClipboardItem {
     }
 
     var detail: String {
-        switch kind {
-        case .image:
-            if let imageData = resolvedImageData, let image = NSImage(data: imageData) {
-                return "\(Int(image.size.width)) × \(Int(image.size.height))"
-            }
-            return L10n.tr("Image")
-        case .file:
-            return fileURLs.count == 1 ? fileURLs[0].path : L10n.format("%d files", fileURLs.count)
-        default:
-            let label = text ?? ""
-            guard let destination = urlString ?? embeddedURLString,
-                destination != label.normalizedForClipboard
-            else { return label }
-            return label + "\n\n" + destination
-        }
+        let label = text ?? ""
+        guard let destination = urlString ?? embeddedURLString,
+            destination != label.normalizedForClipboard
+        else { return label }
+        return label + "\n\n" + destination
     }
-
 }

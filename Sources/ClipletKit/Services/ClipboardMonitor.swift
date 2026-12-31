@@ -50,13 +50,13 @@ final class ClipboardMonitor {
         self.now = now
         self.recognizer = recognizer
         lastChangeCount = pasteboard.changeCount
-        itemsSubscription = store.$items.sink { [weak self] items in
-            guard let self, let active = self.activeRecognition,
-                !items.contains(where: { $0.id == active.id })
+        itemsSubscription = store.$snapshot.sink { [weak self] snapshot in
+            guard snapshot.usageIndex == nil, let self, let active = self.activeRecognition,
+                !snapshot.items.contains(where: { $0.id == active.id })
             else { return }
             active.task.cancel()
             self.activeRecognition = nil
-            self.recognizeNext(in: items)
+            self.recognizeNext(in: snapshot.items)
         }
         pauseSubscription = settings.$isPaused.removeDuplicates().dropFirst().sink { [weak self] paused in
             guard !paused else { return }

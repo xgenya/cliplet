@@ -88,7 +88,7 @@ final class ClipboardStoreTests: XCTestCase {
         let repository = MemoryHistoryRepository(items: [entry])
         let store = ClipboardStore(settings: settings, repository: repository, now: { now }, maintenanceInterval: nil)
         var updates: [ClipboardItem] = []
-        let subscription = store.$items.dropFirst().sink { updates.append(contentsOf: $0) }
+        let subscription = store.$snapshot.dropFirst().sink { updates.append(contentsOf: $0.items) }
         defer { subscription.cancel() }
         store.markUsed(entry.id)
         try store.flush()
@@ -152,7 +152,7 @@ final class ClipboardStoreTests: XCTestCase {
         let newer = store.add(fixtureItem("newer"))
         state.selectedID = older
         var snapshots: [[ClipboardItem]] = []
-        let subscription = store.$items.dropFirst().sink { snapshots.append($0) }
+        let subscription = store.$snapshot.dropFirst().sink { snapshots.append($0.items) }
         defer { subscription.cancel() }
 
         for _ in 0..<3 {

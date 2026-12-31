@@ -13,6 +13,7 @@ final class ClipboardViewState: ObservableObject {
         }
     }
     @Published var showActions = false
+    @Published var continuousPaste = false
     @Published private(set) var writeFailed = false
     private(set) var actionPresentationID = UUID()
     /// Changes each time the panel opens, so the view can play its entrance.
@@ -26,7 +27,8 @@ final class ClipboardViewState: ObservableObject {
 
     init(store: ClipboardStore) {
         self.store = store
-        subscription = store.$items.sink { [weak self] items in self?.refresh(items, keepingPosition: true) }
+        refresh(store.items)
+        subscription = store.$snapshot.dropFirst().sink { [weak self] in self?.apply($0) }
         calendarSubscription = NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 guard let self else { return }
@@ -35,19 +37,34 @@ final class ClipboardViewState: ObservableObject {
     }
 
     var selectedItem: ClipboardItem? {
-        if let selectedID, let index = itemIndices[selectedID] { return visibleItems[index] }
-        return visibleItems.first
+        selectedID.flatMap(item(for:)) ?? visibleItems.first
+    }
+
+    func item(for id: UUID) -> ClipboardItem? {
+        itemIndices[id].map { visibleItems[$0] }
     }
 
     var hasActiveSearch: Bool { filter != nil || !query.normalizedForClipboard.isEmpty }
 
     func notePanelPresented() {
-        writeFailed = false
+        if writeFailed { writeFailed = false }
         panelPresentationCount += 1
     }
 
+    enum Dismissal { case close, lostFocus, didWrite }
+
+    /// Only an explicit close ends a continuous paste session. Keep the query and selection intact.
+    func requestDismissal(_ reason: Dismissal) -> Bool {
+        if showActions { showActions = false }
+        if reason == .didWrite && writeFailed { writeFailed = false }
+        guard continuousPaste else { return true }
+        guard reason == .close else { return false }
+        continuousPaste = false
+        return true
+    }
+
     func noteWriteFailure() {
-        showActions = false
+        if showActions { showActions = false }
         writeFailed = true
     }
 
@@ -76,14 +93,23 @@ final class ClipboardViewState: ObservableObject {
         selectedID = visibleItems[min(max(current + offset, 0), visibleItems.count - 1)].id
     }
 
-    func selectFirstIfNeeded() {
-        if selectedID.flatMap({ itemIndices[$0] }) == nil { selectedID = visibleItems.first?.id }
-    }
-
     func cycleFilter() {
         let options: [ClipboardKind?] = [nil] + ClipboardKind.allCases.map(Optional.some)
         let index = options.firstIndex(where: { $0 == filter }) ?? 0
         filter = options[(index + 1) % options.count]
+    }
+
+    private func apply(_ snapshot: ClipboardStore.Snapshot) {
+        guard let index = snapshot.usageIndex else {
+            refresh(snapshot.items, keepingPosition: true)
+            return
+        }
+        // Usage does not change matches, order or date headers. Reuse the array for a full match.
+        if visibleItems.count == snapshot.items.count {
+            visibleItems = snapshot.items
+        } else if let visibleIndex = itemIndices[snapshot.items[index].id] {
+            visibleItems[visibleIndex] = snapshot.items[index]
+        }
     }
 
     private func refresh(_ items: [ClipboardItem], keepingPosition: Bool = false) {
@@ -95,8 +121,8 @@ final class ClipboardViewState: ObservableObject {
         if let previousIndex, let selectedID, itemIndices[selectedID] == nil {
             // Deleting a row selects its successor, or the previous row at the end of the list.
             self.selectedID = visibleItems.prefix(previousIndex + 1).last?.id
-        } else {
-            selectFirstIfNeeded()
+        } else if selectedID.flatMap({ itemIndices[$0] }) == nil {
+            selectedID = visibleItems.first?.id
         }
         if visibleItems.isEmpty { showActions = false }
     }

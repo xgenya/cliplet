@@ -4,6 +4,11 @@ import Carbon
 import Foundation
 import Combine
 
+/// The action is scoped to a single invocation. It never changes the user's preferences.
+enum PasteAction: String {
+    case paste, plainText, copy
+}
+
 enum PasteOutcome: Equatable {
     /// Written to the clipboard and pasted into the target application.
     case pasted
@@ -81,11 +86,8 @@ final class PasteService {
         return verifyWrite(pasteboard.writeText(text, rtf: nil, html: nil, url: nil)) != nil
     }
 
-    func write(_ item: ClipboardItem, plainText: Bool = false) -> Bool {
-        writeAndGetChangeCount(item, plainText: plainText) != nil
-    }
-
-    private func writeAndGetChangeCount(_ item: ClipboardItem, plainText: Bool) -> Int? {
+    /// Returns the verified pasteboard version so a delayed paste cannot use a newer copy.
+    func write(_ item: ClipboardItem, plainText: Bool = false) -> Int? {
         cancelPendingPaste()
         // Prepare and validate the entire representation before replacing the clipboard.
         let version: Int?
@@ -118,20 +120,22 @@ final class PasteService {
     /// Never waits for permission: an untrusted process returns immediately with the
     /// content on the clipboard, so a later grant cannot trigger an unexpected paste.
     func paste(
-        _ item: ClipboardItem, into application: (any PasteTarget)?,
+        _ item: ClipboardItem, into application: (any PasteTarget)?, action: PasteAction = .paste,
         onWrite: (Bool) -> Void = { _ in },
         completion: @escaping (PasteOutcome) -> Void
     ) {
-        observeSettings()
-        let version = writeAndGetChangeCount(item, plainText: settings.preferPlainText)
+        // Shift-Return must never paste a file or an image's OCR text.
+        guard action != .plainText || item.supportsPlainText else { completion(.failed); return }
+        let version = write(item, plainText: action == .plainText || settings.preferPlainText)
         // The panel can dismiss after a verified write. A later focus change
         // cancels the keystroke without turning a successful copy into a write error.
         onWrite(version != nil)
         guard let version else { completion(.failed); return }
-        guard settings.pasteAutomatically, let application else { completion(.copied); return }
+        guard action != .copy, settings.pasteAutomatically, let application else { completion(.copied); return }
         let trusted = isTrusted()
         guard pasteboard.changeCount == version else { completion(.failed); return }
         guard trusted else { completion(.needsAccessibility); return }
+        observeSettings()
         let request = PasteRequest(
             id: UUID(), application: application, clipboardChangeCount: version, completion: completion)
         activeRequest = request

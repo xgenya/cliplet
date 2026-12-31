@@ -4,7 +4,17 @@ import OSLog
 
 @MainActor
 final class ClipboardStore: ObservableObject {
-    @Published private(set) var items: [ClipboardItem] = []
+    struct Snapshot {
+        let items: [ClipboardItem]
+        /// Non-nil only if the last change was a usage update at this index.
+        var usageIndex: Int?
+    }
+
+    @Published private(set) var snapshot = Snapshot(items: [])
+    private(set) var items: [ClipboardItem] {
+        get { snapshot.items }
+        set { snapshot = Snapshot(items: newValue) }
+    }
     @Published private(set) var storageError: String?
 
     private let settings: AppSettings
@@ -129,10 +139,10 @@ final class ClipboardStore: ObservableObject {
 
     func markUsed(_ id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        var item = items[index]
-        item.lastUsedAt = now()
-        if item.useCount < .max { item.useCount += 1 }
-        items[index] = item
+        var updated = items
+        updated[index].lastUsedAt = now()
+        if updated[index].useCount < .max { updated[index].useCount += 1 }
+        snapshot = Snapshot(items: updated, usageIndex: index)
         scheduleSave()
     }
 

@@ -26,7 +26,7 @@ final class ClipboardContentTests: XCTestCase {
         XCTAssertEqual(pin.id, id)
         XCTAssertEqual(pin.customName, "First document")
         let target = MemoryClipboard()
-        XCTAssertTrue(PasteService(settings: settings, pasteboard: target).write(pin))
+        XCTAssertNotNil(PasteService(settings: settings, pasteboard: target).write(pin))
         XCTAssertEqual(target.string(forType: .html), first)
 
         source.setString(restyled, forType: .html)
@@ -73,10 +73,10 @@ final class ClipboardContentTests: XCTestCase {
         let item = try XCTUnwrap(HistoryPolicy.matching(loaded, query: "/one", kind: .link).first)
         XCTAssertEqual(item.linkURL?.absoluteString, addresses[0])
         let paste = PasteService(settings: settings, pasteboard: access)
-        XCTAssertTrue(paste.write(item))
+        XCTAssertNotNil(paste.write(item))
         XCTAssertEqual(board.string(forType: .URL), addresses[0])
         XCTAssertEqual(board.string(forType: .string), "Document")
-        XCTAssertTrue(paste.write(item, plainText: true))
+        XCTAssertNotNil(paste.write(item, plainText: true))
         XCTAssertEqual(board.string(forType: .string), "Document")
         XCTAssertNil(board.string(forType: .URL))
     }
@@ -113,10 +113,10 @@ final class ClipboardContentTests: XCTestCase {
         let version = board.changeCount
         let paste = PasteService(settings: settings, pasteboard: SystemClipboard(pasteboard: board))
         let png = fixtureImage()
-        XCTAssertFalse(paste.write(fixtureItem(image: Data(png.prefix(24)))))
+        XCTAssertNil(paste.write(fixtureItem(image: Data(png.prefix(24)))))
         XCTAssertEqual(board.changeCount, version)
         XCTAssertEqual(board.string(forType: .string), "previous entry")
-        XCTAssertTrue(paste.write(fixtureItem(image: png)))
+        XCTAssertNotNil(paste.write(fixtureItem(image: png)))
         let bytes = try XCTUnwrap(board.data(forType: .tiff))
         XCTAssertTrue(NSImage(data: bytes)?.isValid == true)
     }

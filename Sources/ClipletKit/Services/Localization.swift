@@ -47,10 +47,12 @@ enum L10n {
     }
 
     static func relativeDate(_ date: Date) -> String {
+        let now = Date()
+        if abs(date.timeIntervalSince(now)) < 1 { return tr("Just Now") }
         let formatter = RelativeDateTimeFormatter()
         formatter.locale = locale
         formatter.unitsStyle = .short
-        return formatter.localizedString(for: date, relativeTo: Date())
+        return formatter.localizedString(for: date, relativeTo: now)
     }
 
     static func date(_ date: Date) -> String {

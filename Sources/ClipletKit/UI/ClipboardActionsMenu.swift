@@ -1,19 +1,62 @@
+import AppKit
 import SwiftUI
 
 enum ClipboardPanelFocus: Hashable {
     case history, actions
 }
 
+extension PasteAction {
+    static func available(for item: ClipboardItem, automatic: Bool) -> [Self] {
+        var result: [Self] = [automatic ? .paste : .copy]
+        if item.supportsPlainText { result.append(.plainText) }
+        if automatic { result.append(.copy) }
+        return result
+    }
+
+    @MainActor func title(automatic: Bool) -> String {
+        switch self {
+        case .paste: L10n.tr(automatic ? "Paste to Active App" : "Copy to Clipboard")
+        case .plainText: L10n.tr(automatic ? "Paste as Plain Text" : "Copy as Plain Text")
+        case .copy: L10n.tr("Copy to Clipboard")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .paste: "arrow.turn.down.left"
+        case .plainText: "text.alignleft"
+        case .copy: "doc.on.doc"
+        }
+    }
+
+    var modifiers: EventModifiers {
+        switch self {
+        case .paste: []
+        case .plainText: .shift
+        case .copy: .command
+        }
+    }
+}
+
 struct ClipboardMenuAction: Identifiable {
     let id: String
     let title: String
     let symbol: String
-    var keys: [String] = []
     var key: KeyEquivalent?
     var modifiers: EventModifiers = []
-    let group: Int
+    var startsGroup = false
     var destructive = false
     let perform: () -> Void
+
+    var keys: [String] {
+        guard let key else { return [] }
+        var result: [String] = []
+        if modifiers.contains(.control) { result.append("⌃") }
+        if modifiers.contains(.shift) { result.append("⇧") }
+        if modifiers.contains(.command) { result.append("⌘") }
+        result.append(key == .return ? "↵" : key.character.uppercased())
+        return result
+    }
 }
 
 struct ClipboardActionsMenu: View {
@@ -21,27 +64,21 @@ struct ClipboardActionsMenu: View {
     var focus: FocusState<ClipboardPanelFocus?>.Binding
     let consumeAction: () -> Bool
     @State private var selectedID: String?
-
-    private var groups: [Int] { Array(Set(actions.map(\.group))).sorted() }
+    @State private var keyboardPointer: CGPoint?
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        ForEach(groups, id: \.self) { group in
-                            if group != groups.first { Divider().padding(.vertical, 8) }
-                            ForEach(actions.filter { $0.group == group }) { action in
-                                actionRow(action).id(action.id)
-                            }
+                        ForEach(actions) { action in
+                            if action.startsGroup { Divider().padding(.vertical, 8) }
+                            actionRow(action).id(action.id)
                         }
                     }
                     .padding(8)
                 }
-                .frame(
-                    height: min(
-                        400, max(40, CGFloat(actions.count) * 40 + CGFloat(max(0, groups.count - 1)) * 17 + 16))
-                )
+                .frame(height: min(440, CGFloat(actions.count * 40 + actions.count(where: \.startsGroup) * 17 + 16)))
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: selectedID) { _, id in
@@ -52,8 +89,13 @@ struct ClipboardActionsMenu: View {
         .focusable()
         .focusEffectDisabled()
         .focused(focus, equals: .actions)
-        .onKeyPress(.return) {
-            if let action = actions.first(where: { $0.id == selectedID }) { invoke(action) }
+        .onKeyPress(.return, phases: .down) { key in
+            let modifiers = key.modifiers.subtracting([.capsLock, .numericPad])
+            let action =
+                modifiers.isEmpty
+                ? actions.first { $0.id == selectedID }
+                : actions.first { $0.key == .return && $0.modifiers == modifiers }
+            if let action { invoke(action) }
             return .handled
         }
         .onKeyPress(.downArrow) {
@@ -63,7 +105,7 @@ struct ClipboardActionsMenu: View {
             moveSelection(-1); return .handled
         }
 
-        .onAppear { selectedID = actions.first?.id }
+        .onAppear { selectWithKeyboard(actions.first?.id) }
         .task {
             // Wait until the conditional overlay is in the focus tree.
             await Task.yield()
@@ -75,7 +117,7 @@ struct ClipboardActionsMenu: View {
     }
 
     @ViewBuilder private func actionRow(_ action: ClipboardMenuAction) -> some View {
-        if let key = action.key {
+        if let key = action.key, key != .return {
             button(action).keyboardShortcut(key, modifiers: action.modifiers)
         } else {
             button(action)
@@ -115,14 +157,27 @@ struct ClipboardActionsMenu: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in if hovering { selectedID = action.id } }
+        .onContinuousHover { phase in
+            guard case .active = phase else { return }
+            // Opening or scrolling the menu under a still pointer must not select a different command.
+            if let origin = keyboardPointer {
+                guard NSEvent.mouseLocation != origin else { return }
+                keyboardPointer = nil
+            }
+            if selectedID != action.id { selectedID = action.id }
+        }
         .accessibilityAddTraits(selectedID == action.id ? [.isSelected] : [])
     }
 
     private func moveSelection(_ offset: Int) {
         guard !actions.isEmpty else { return }
         let index = actions.firstIndex { $0.id == selectedID } ?? 0
-        selectedID = actions[min(max(index + offset, 0), actions.count - 1)].id
+        selectWithKeyboard(actions[min(max(index + offset, 0), actions.count - 1)].id)
+    }
+
+    private func selectWithKeyboard(_ id: String?) {
+        keyboardPointer = NSEvent.mouseLocation
+        selectedID = id
     }
 
     private func invoke(_ action: ClipboardMenuAction) {

@@ -1,9 +1,13 @@
 import AppKit
 import Carbon
 
+extension NSEvent.ModifierFlags {
+    var panelModifiers: Self { intersection([.command, .control, .option, .shift, .function]) }
+}
+
 enum PanelKeyCommand: Equatable {
     case passThrough, ignore, focusSearch, dismiss, move(Int)
-    case paste, copy, pin, delete, open, rename, settings, actions, filter
+    case perform(PasteAction), toggleContinuousPaste, pin, delete, open, rename, settings, actions, filter
 
     @MainActor
     static func resolve(_ event: NSEvent, responder: NSResponder?, showingActions: Bool) -> Self {
@@ -11,13 +15,23 @@ enum PanelKeyCommand: Equatable {
         if (responder as? NSTextInputClient)?.hasMarkedText() == true { return .passThrough }
 
         let code = Int(event.keyCode)
-        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift, .function])
+        let flags = event.modifierFlags.panelModifiers
         let key = event.charactersIgnoringModifiers?.lowercased()
-        let isReturn = (code == kVK_Return || code == kVK_ANSI_KeypadEnter) && (flags.isEmpty || flags == .command)
+        if code == kVK_Return || code == kVK_ANSI_KeypadEnter {
+            let action: PasteAction
+            switch flags {
+            case []: action = .paste
+            case .shift: action = .plainText
+            case .command: action = .copy
+            default: return .passThrough
+            }
+            if event.isARepeat { return .ignore }
+            return showingActions ? .passThrough : .perform(action)
+        }
         let isDelete = flags == .control && key == "x"
         let isPin = flags == .command && key == "."
         // A held shortcut can outlive the actions menu and target the next selection.
-        if event.isARepeat && (isDelete || isReturn || isPin) { return .ignore }
+        if event.isARepeat && (isDelete || isPin) { return .ignore }
         if code == kVK_Escape, flags.isEmpty { return .dismiss }
         if flags == .command, key == "k" { return .actions }
         if showingActions { return .passThrough }
@@ -27,7 +41,7 @@ enum PanelKeyCommand: Equatable {
             if code == kVK_DownArrow { return .move(1) }
             if code == kVK_UpArrow { return .move(-1) }
         }
-        if isReturn { return flags == .command ? .copy : .paste }
+        if flags == [.command, .shift], key == "p" { return event.isARepeat ? .ignore : .toggleContinuousPaste }
         if isDelete { return .delete }
         if isPin { return .pin }
         if flags == .command {

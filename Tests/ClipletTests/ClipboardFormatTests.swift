@@ -78,7 +78,7 @@ final class ClipboardFormatTests: XCTestCase {
         monitor.poll()
         let first = try XCTUnwrap(store.items.first)
         XCTAssertEqual(first.text, "Hello RTF")
-        XCTAssertTrue(paste.write(first))
+        XCTAssertNotNil(paste.write(first))
         XCTAssertEqual(destination.data(forType: .rtf), rtf)
         XCTAssertEqual(destination.string(forType: .string), first.text)
 
@@ -88,7 +88,7 @@ final class ClipboardFormatTests: XCTestCase {
         monitor.poll()
         let second = try XCTUnwrap(store.items.first { $0.htmlData != nil })
         XCTAssertEqual(second.text, "中文 & HTML")
-        XCTAssertTrue(paste.write(second))
+        XCTAssertNotNil(paste.write(second))
         XCTAssertEqual(destination.data(forType: .html), html)
         XCTAssertEqual(destination.string(forType: .string), second.text)
 

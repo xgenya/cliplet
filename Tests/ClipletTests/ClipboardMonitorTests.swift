@@ -199,17 +199,18 @@ final class ClipboardMonitorTests: XCTestCase {
         paste.monitor = monitor
         var item = fixtureItem()
         item.htmlData = Data("<b>synthetic</b>".utf8)
-        XCTAssertTrue(paste.write(item))
+        let version = paste.write(item)
+        XCTAssertEqual(version, pasteboard.changeCount)
         monitor.poll()
         XCTAssertTrue(store.items.isEmpty)
         XCTAssertEqual(pasteboard.data(forType: .html), item.htmlData)
         // Plain-text preference must still paste an image when it has no recognized text.
-        XCTAssertTrue(paste.write(fixtureItem(image: fixtureImage()), plainText: true))
+        XCTAssertNotNil(paste.write(fixtureItem(image: fixtureImage()), plainText: true))
         // Recognized text is for search; plain-text preference must not replace the image.
         var recognized = fixtureItem(image: fixtureImage())
         recognized.text = "ocr text"
         recognized.recognitionCompleted = true
-        XCTAssertTrue(paste.write(recognized, plainText: true))
+        XCTAssertNotNil(paste.write(recognized, plainText: true))
         XCTAssertNotNil(pasteboard.data(forType: .tiff))
         XCTAssertNil(pasteboard.string(forType: .string))
     }
@@ -242,7 +243,7 @@ final class ClipboardMonitorTests: XCTestCase {
         pasteboard.setString("keep this", forType: .string)
         var item = fixtureItem()
         item.payloadReferences = ["rtf": "invalid-reference"]
-        XCTAssertFalse(PasteService(settings: settings, pasteboard: pasteboard).write(item))
+        XCTAssertNil(PasteService(settings: settings, pasteboard: pasteboard).write(item))
         XCTAssertEqual(pasteboard.string(forType: .string), "keep this")
     }
 

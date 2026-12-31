@@ -95,9 +95,9 @@ final class ClipboardRichTextTests: XCTestCase {
             XCTAssertTrue(board.setData(Data(html.utf8), forType: .html))
             monitor.poll()
             let item = try XCTUnwrap(store.items.first)
-            XCTAssertTrue(paste.write(item, plainText: true))
+            XCTAssertNotNil(paste.write(item, plainText: true))
             XCTAssertEqual(board.string(forType: .string), "项目\t数量\t备注\nA\t12\tOK\nB\t\tpending")
-            XCTAssertTrue(paste.write(item))
+            XCTAssertNotNil(paste.write(item))
             XCTAssertEqual(board.data(forType: .html), Data(html.utf8))
         }
     }
@@ -126,10 +126,10 @@ final class ClipboardRichTextTests: XCTestCase {
             XCTAssertTrue(board.setData(Data(html.utf8), forType: .html))
             monitor.poll()
             let item = try XCTUnwrap(store.items.first)
-            XCTAssertTrue(paste.write(item, plainText: true))
+            XCTAssertNotNil(paste.write(item, plainText: true))
             XCTAssertEqual(board.string(forType: .string), "first\nsecond\nthird\n\nfourth\nlast")
             XCTAssertNil(board.data(forType: .html))
-            XCTAssertTrue(paste.write(item))
+            XCTAssertNotNil(paste.write(item))
             XCTAssertEqual(board.data(forType: .html), Data(html.utf8))
         }
     }
@@ -151,7 +151,7 @@ final class ClipboardRichTextTests: XCTestCase {
             XCTAssertEqual(saved.first?.text, saved.last?.text)
             let pin = try XCTUnwrap(saved.first { $0.id == id && $0.isPinned })
             XCTAssertEqual(pin.customName, "Saved")
-            XCTAssertTrue(paste.write(pin))
+            XCTAssertNotNil(paste.write(pin))
             XCTAssertEqual(board.data(forType: .html), Data(first.utf8))
         }
     }
@@ -193,7 +193,7 @@ final class ClipboardRichTextTests: XCTestCase {
             XCTAssertNil(item.htmlData)
             XCTAssertEqual(item.text, "Open")
             XCTAssertEqual(item.detail, "Open\n\n" + address)
-            XCTAssertTrue(paste.write(item))
+            XCTAssertNotNil(paste.write(item))
             XCTAssertEqual(board.string(forType: .string), "Open")
             XCTAssertNotNil(board.data(forType: .html))
             XCTAssertNil(board.string(forType: .URL))

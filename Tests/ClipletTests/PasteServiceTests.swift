@@ -16,6 +16,115 @@ private final class TestPasteTarget: PasteTarget {
 
 final class PasteServiceTests: XCTestCase {
     @MainActor
+    func testOneTimePlainTextPastePreservesTextAndTheNextPasteRestoresFormats() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let target = TestPasteTarget()
+        var events: [CGEventType] = []
+        let service = PasteService(
+            settings: settings, pasteboard: SystemClipboard(pasteboard: board), isTrusted: { true },
+            post: { event in
+                XCTAssertEqual(event.flags, .maskCommand)
+                events.append(event.type)
+            })
+        var item = fixtureItem("  标签\ttext\r\nnext line  ")
+        item.kind = .link
+        item.htmlData = Data("<b>text</b>".utf8)
+        item.rtfData = Data(#"{\rtf1\b text}"#.utf8)
+        item.urlString = "https://example.test/doc"
+        var outcomes: [PasteOutcome] = []
+        service.paste(item, into: target, action: .plainText) { outcomes.append($0) }
+        try await waitUntil { outcomes.count == 1 }
+        XCTAssertEqual(board.string(forType: .string), item.text)
+        for type in [NSPasteboard.PasteboardType.rtf, .html, .URL] { XCTAssertNil(board.data(forType: type)) }
+        XCTAssertFalse(settings.preferPlainText)
+        service.paste(item, into: target) { outcomes.append($0) }
+        try await waitUntil { outcomes.count == 2 }
+        XCTAssertEqual(board.data(forType: .rtf), item.rtfData)
+        XCTAssertEqual(board.data(forType: .html), item.htmlData)
+        XCTAssertEqual(board.string(forType: .URL), item.urlString)
+        XCTAssertEqual(outcomes, [.pasted, .pasted])
+        XCTAssertEqual(events, [.keyDown, .keyUp, .keyDown, .keyUp])
+        XCTAssertEqual(target.activations, 2)
+    }
+
+    @MainActor
+    func testNewSelectionSupersedesPendingPasteWithoutReplayingItsKeystroke() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let board = MemoryClipboard()
+        let target = TestPasteTarget()
+        var events: [CGEventType] = []
+        var outcomes: [PasteOutcome] = []
+        let service = PasteService(
+            settings: settings, pasteboard: board, isTrusted: { true },
+            post: { events.append($0.type) })
+        var second = fixtureItem("second")
+        second.htmlData = Data("<b>second</b>".utf8)
+
+        target.isFrontmostForPaste = false
+        service.paste(fixtureItem("first"), into: target, action: .plainText) { outcomes.append($0) }
+        XCTAssertTrue(outcomes.isEmpty)
+        target.isFrontmostForPaste = true
+        service.paste(second, into: target) { outcomes.append($0) }
+        XCTAssertEqual(outcomes, [.failed])
+        try await waitUntil { outcomes.count == 2 }
+        XCTAssertEqual(outcomes, [.failed, .pasted])
+        XCTAssertEqual(events, [.keyDown, .keyUp])
+        XCTAssertEqual(board.string(forType: .string), second.text)
+        XCTAssertEqual(board.data(forType: .html), second.htmlData)
+    }
+
+    @MainActor
+    func testPlainTextSkipsMissingAttachmentsAndHonorsCopyAndPermissionFallbacks() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let board = MemoryClipboard()
+        let target = TestPasteTarget()
+        let service = PasteService(
+            settings: settings, pasteboard: board, isTrusted: { false },
+            post: { _ in XCTFail("A copy must not send keystrokes") })
+        var item = fixtureItem("original")
+        item.payloadReferences = ["html": "missing"]
+        var outcomes: [PasteOutcome] = []
+        service.paste(item, into: target, action: .plainText) { outcomes.append($0) }
+        XCTAssertEqual(outcomes, [.needsAccessibility])
+        XCTAssertEqual(board.types, [.string])
+        XCTAssertEqual(board.string(forType: .string), item.text)
+        service.paste(item, into: target) { outcomes.append($0) }
+        XCTAssertEqual(outcomes.last, .failed, "The override must not persist")
+        settings.pasteAutomatically = false
+        service.paste(item, into: target, action: .plainText) { outcomes.append($0) }
+        XCTAssertEqual(outcomes.last, .copied)
+        XCTAssertFalse(settings.preferPlainText)
+        settings.pasteAutomatically = true
+        settings.preferPlainText = true
+        service.paste(item, into: target, action: .copy) { outcomes.append($0) }
+        XCTAssertEqual(outcomes.last, .copied)
+        XCTAssertTrue(settings.preferPlainText)
+        XCTAssertEqual(target.activations, 0)
+    }
+
+    @MainActor
+    func testPlainTextCommandDoesNotWriteFileMetadataOrImageRecognition() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let board = MemoryClipboard()
+        board.setString("preserve", forType: .string)
+        let service = PasteService(settings: settings, pasteboard: board)
+        for kind in [ClipboardKind.file, .image] {
+            var item = fixtureItem("derived text", image: fixtureImage())
+            item.text = "derived text"
+            item.kind = kind
+            item.fileURLs = [URL(fileURLWithPath: "/tmp/sample")]
+            service.paste(item, into: nil, action: .plainText) { XCTAssertEqual($0, .failed) }
+            XCTAssertEqual(board.string(forType: .string), "preserve")
+        }
+    }
+
+    @MainActor
     func testPanelReceivesWriteResultBeforeActivationAndNoSecondErrorWhenPasteIsCancelled() async {
         let (settings, cleanup) = isolatedSettings()
         defer { cleanup() }
@@ -160,7 +269,7 @@ final class PasteServiceTests: XCTestCase {
             XCTAssertTrue(board.setData(input, forType: type))
             monitor.poll()
             let item = try XCTUnwrap(store.items.first { $0.imageData == input })
-            XCTAssertTrue(service.write(item))
+            XCTAssertNotNil(service.write(item))
             let output = try XCTUnwrap(board.data(forType: .tiff))
             let result = try XCTUnwrap(NSBitmapImageRep(data: output))
             XCTAssertEqual(result.pixelsWide, bitmap.pixelsWide)
@@ -196,7 +305,7 @@ final class PasteServiceTests: XCTestCase {
                     kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 72,
                 ] as CFDictionary)
             XCTAssertTrue(CGImageDestinationFinalize(destination))
-            XCTAssertTrue(service.write(fixtureItem(image: input as Data)))
+            XCTAssertNotNil(service.write(fixtureItem(image: input as Data)))
             let output = try XCTUnwrap(board.data(forType: .tiff))
             let result = try XCTUnwrap(NSBitmapImageRep(data: output))
             if orientation == .right {

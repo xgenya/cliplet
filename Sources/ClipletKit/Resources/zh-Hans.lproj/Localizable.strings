@@ -32,18 +32,20 @@
 "Close" = "关闭";
 "Color %@" = "颜色 %@";
 "Colors" = "颜色";
+"Continuous Paste" = "连续粘贴";
 "Content Type" = "内容类型";
 "Copied From" = "来源应用";
 "Copy" = "复制";
+"Copy as Plain Text" = "复制为纯文本";
 "Copy Text from Image or QR" = "复制图片或二维码中的文字";
 "Copy text, links, images, or files to see them here." = "复制文本、链接、图片或文件后，即可在这里查看。";
 "Copy to Clipboard" = "复制到剪贴板";
 "Couldn’t copy this entry. Try again or choose another." = "无法复制这条记录。请重试或选择其他记录。";
 "Cut" = "剪切";
-"Delete" = "删除";
 "Delete Entry" = "删除条目";
 "Excluded Applications" = "排除的应用";
 "Excluded application bundle identifiers" = "排除的应用标识符";
+"Double-click to copy" = "双击以复制";
 "Double-click to paste" = "双击以粘贴";
 "Earlier" = "更早";
 "Edit" = "编辑";
@@ -62,6 +64,8 @@
 "Image" = "图片";
 "Images" = "图片";
 "Information" = "详细信息";
+"Just Now" = "刚刚";
+"Keep the panel open after copying or pasting (⇧⌘P)" = "复制或粘贴后保持面板打开 (⇧⌘P)";
 "Keep History For" = "历史记录保留时间";
 "Keep clipboard history available after you sign in." = "登录后自动记录剪贴板历史。";
 "Language" = "语言";
@@ -78,9 +82,9 @@
 "Open Permission Prompt…" = "打开授权提示…";
 "Passwords, Keychain Access, and common password managers are excluded by default." = "默认排除“密码”、“钥匙串访问”和常见密码管理器。";
 "Paste" = "粘贴";
+"Paste as Plain Text" = "粘贴为纯文本";
 "Paste to Active App" = "粘贴到当前应用";
 "Pause Recording" = "暂停记录";
-"Pin" = "置顶";
 "Pin Entry" = "置顶条目";
 "Pinned" = "已置顶";
 "Pinned entries are preserved when clearing history." = "清空历史记录时会保留已置顶条目。";
@@ -90,7 +94,6 @@
 "Quit Cliplet" = "退出拾片";
 "Record Clipboard History" = "记录剪贴板历史";
 "Remove rich formatting when pasting text entries." = "粘贴文本时移除富文本格式。";
-"Rename" = "重命名";
 "Rename Clipboard Entry" = "重命名剪贴板条目";
 "Rename Entry" = "重命名条目";
 "Required only to send Command–V to another app." = "仅向其他应用发送 Command–V 时需要此权限。";
@@ -115,7 +118,6 @@
 "Today" = "今天";
 "Try another search or content filter." = "试试其他关键词或内容类型。";
 "Unknown App" = "未知应用";
-"Unpin" = "取消置顶";
 "Unpin Entry" = "取消置顶条目";
 "Unpin and Delete Entry?" = "取消置顶并删除此条目？";
 "Unpin and Delete" = "取消置顶并删除";

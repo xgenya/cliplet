@@ -260,13 +260,13 @@ final class HistoryRepositoryTests: XCTestCase {
         let board = MemoryClipboard()
         board.setString("previous", forType: .string)
         let paste = PasteService(settings: settings, pasteboard: board)
-        XCTAssertFalse(paste.write(stored))
+        XCTAssertNil(paste.write(stored))
         XCTAssertEqual(board.string(forType: .string), "previous")
         XCTAssertNil(board.data(forType: .html))
 
         repository.save([item]) { _ in }
         try repository.flush()
-        XCTAssertTrue(paste.write(stored))
+        XCTAssertNotNil(paste.write(stored))
         XCTAssertEqual(board.data(forType: .html), item.htmlData)
     }
 

@@ -32,18 +32,20 @@
 "Close" = "Close";
 "Color %@" = "Color %@";
 "Colors" = "Colors";
+"Continuous Paste" = "Continuous Paste";
 "Content Type" = "Content Type";
 "Copied From" = "Copied From";
 "Copy" = "Copy";
+"Copy as Plain Text" = "Copy as Plain Text";
 "Copy Text from Image or QR" = "Copy Text from Image or QR";
 "Copy text, links, images, or files to see them here." = "Copy text, links, images, or files to see them here.";
 "Copy to Clipboard" = "Copy to Clipboard";
 "Couldn’t copy this entry. Try again or choose another." = "Couldn’t copy this entry. Try again or choose another.";
 "Cut" = "Cut";
-"Delete" = "Delete";
 "Delete Entry" = "Delete Entry";
 "Excluded Applications" = "Excluded Applications";
 "Excluded application bundle identifiers" = "Excluded application bundle identifiers";
+"Double-click to copy" = "Double-click to copy";
 "Double-click to paste" = "Double-click to paste";
 "Earlier" = "Earlier";
 "Edit" = "Edit";
@@ -62,6 +64,8 @@
 "Image" = "Image";
 "Images" = "Images";
 "Information" = "Information";
+"Just Now" = "Just Now";
+"Keep the panel open after copying or pasting (⇧⌘P)" = "Keep the panel open after copying or pasting (⇧⌘P)";
 "Keep History For" = "Keep History For";
 "Keep clipboard history available after you sign in." = "Keep clipboard history available after you sign in.";
 "Language" = "Language";
@@ -78,9 +82,9 @@
 "Open Permission Prompt…" = "Open Permission Prompt…";
 "Passwords, Keychain Access, and common password managers are excluded by default." = "Passwords, Keychain Access, and common password managers are excluded by default.";
 "Paste" = "Paste";
+"Paste as Plain Text" = "Paste as Plain Text";
 "Paste to Active App" = "Paste to Active App";
 "Pause Recording" = "Pause Recording";
-"Pin" = "Pin";
 "Pin Entry" = "Pin Entry";
 "Pinned" = "Pinned";
 "Pinned entries are preserved when clearing history." = "Pinned entries are preserved when clearing history.";
@@ -90,7 +94,6 @@
 "Quit Cliplet" = "Quit Cliplet";
 "Record Clipboard History" = "Record Clipboard History";
 "Remove rich formatting when pasting text entries." = "Remove rich formatting when pasting text entries.";
-"Rename" = "Rename";
 "Rename Clipboard Entry" = "Rename Clipboard Entry";
 "Rename Entry" = "Rename Entry";
 "Required only to send Command–V to another app." = "Required only to send Command–V to another app.";
@@ -115,7 +118,6 @@
 "Today" = "Today";
 "Try another search or content filter." = "Try another search or content filter.";
 "Unknown App" = "Unknown App";
-"Unpin" = "Unpin";
 "Unpin Entry" = "Unpin Entry";
 "Unpin and Delete Entry?" = "Unpin and Delete Entry?";
 "Unpin and Delete" = "Unpin and Delete";

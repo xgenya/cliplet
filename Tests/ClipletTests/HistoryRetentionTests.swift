@@ -155,7 +155,7 @@ final class HistoryRetentionTests: XCTestCase {
         let pin = try XCTUnwrap(saved.first { $0.isPinned && $0.customName == "Python body" })
         XCTAssertEqual(pin.id, id)
         let target = MemoryClipboard()
-        XCTAssertTrue(PasteService(settings: settings, pasteboard: target).write(pin))
+        XCTAssertNotNil(PasteService(settings: settings, pasteboard: target).write(pin))
         XCTAssertEqual(target.string(forType: .string), body)
         XCTAssertEqual(saved.last?.text, "print(value)")
     }

@@ -4,27 +4,17 @@ enum HistorySection: String, CaseIterable {
     case pinned = "Pinned", future = "Future", today = "Today", yesterday = "Yesterday", earlier = "Earlier"
 }
 
-enum HistoryListRow: Identifiable {
-    enum ID: Hashable {
-        case header(HistorySection)
-        case item(UUID)
-    }
-
+enum HistoryListRow: Hashable, Identifiable {
     case header(HistorySection)
-    case item(ClipboardItem)
+    case item(UUID)
 
-    var id: ID {
-        switch self {
-        case .header(let section): return .header(section)
-        case .item(let item): return .item(item.id)
-        }
-    }
+    var id: Self { self }
 
     static func make(_ items: [ClipboardItem], now: Date = Date(), calendar: Calendar = .current) -> [Self] {
         let today = calendar.startOfDay(for: now)
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
-        var groups: [HistorySection: [ClipboardItem]] = [:]
+        var groups: [HistorySection: [Self]] = [:]
         for item in items {
             let section: HistorySection
             if item.isPinned {
@@ -39,11 +29,11 @@ enum HistoryListRow: Identifiable {
             } else {
                 section = .earlier
             }
-            groups[section, default: []].append(item)
+            groups[section, default: []].append(.item(item.id))
         }
         return HistorySection.allCases.flatMap { section -> [Self] in
             guard let items = groups[section] else { return [] }
-            return [.header(section)] + items.map(Self.item)
+            return [.header(section)] + items
         }
     }
 }

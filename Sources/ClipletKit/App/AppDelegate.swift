@@ -117,10 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A panel merely hidden on deactivation reappears the moment the app is
-    /// reactivated, before `showPanel` runs, and so skips its open animation.
     func applicationDidResignActive(_ notification: Notification) {
-        closePanel()
+        closePanel(.lostFocus)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -268,8 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() { showSettings() }
 
     private func togglePanel() {
-        // A panel hidden on deactivation can still report isVisible. Only
-        // toggle off the focused panel; otherwise bring it back on the first press.
+        // A visible continuous paste panel may be behind the current keyboard focus.
         if NSApp.isActive, let panel, panel.isVisible, panel.isKeyWindow {
             closePanel()
         } else {
@@ -284,12 +281,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rememberExternalApplication(NSWorkspace.shared.frontmostApplication)
         if panel == nil { panel = makePanel() }
         guard let panel else { return }
-        position(panel)
+        // Refocusing a continuous paste session must not move a panel the user placed beside their work.
+        if !panel.isVisible { position(panel) }
         panel.setGlass(legibility: settings.panelLegibility, unrestricted: settings.panelUnrestrictedGlass)
         NSApp.activate(ignoringOtherApps: true)
         if !panel.isVisible { viewState.notePanelPresented() }
         panel.presentAnimated(settings.panelAnimation, from: genieOrigin(for: panel))
-        viewState.selectFirstIfNeeded()
     }
 
     /// The menu bar icon when it shares the panel's screen, otherwise the top
@@ -309,9 +306,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previousApplication = application
     }
 
-    private func closePanel() {
-        viewState.showActions = false
-        panel?.orderOut(nil)
+    private func closePanel(_ reason: ClipboardViewState.Dismissal = .close) {
+        guard let panel, viewState.requestDismissal(reason) else { return }
+        panel.orderOut(nil)
     }
 
     private func makePanel() -> OverlayPanel {
@@ -325,7 +322,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.hidesOnDeactivate = true
+        // The same dismissal policy handles both window and application focus changes.
+        panel.hidesOnDeactivate = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.isMovableByWindowBackground = true
@@ -336,15 +334,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store,
             viewState: viewState,
             settings: settings,
-            onPaste: { [weak self] in self?.paste($0) },
-            onCopy: { [weak self] in self?.copy($0) },
+            onPaste: { [weak self] in self?.paste($0, action: $1) },
+            onOpen: { [weak self] in self?.open($0) },
             onCopyText: { [weak self] in self?.copyText($0) },
             onRename: { [weak self] in self?.rename($0) },
             onTogglePin: { [weak self] in self?.togglePin($0) },
             onSettings: { [weak self] in self?.showSettings() }
         )
         panel.installContent(root)
-        panel.onResignKey = { [weak self] in self?.closePanel() }
+        panel.onResignKey = { [weak self] in self?.closePanel(.lostFocus) }
         return panel
     }
 
@@ -355,10 +353,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setFrameOrigin(origin)
     }
 
-    private func paste(_ item: ClipboardItem) {
-        pasteService.paste(item, into: previousApplication, onWrite: handleClipboardWrite) { [weak self] outcome in
+    private func paste(_ item: ClipboardItem, action: PasteAction) {
+        pasteService.paste(item, into: previousApplication, action: action, onWrite: handleClipboardWrite) {
+            [weak self, id = item.id] outcome in
             guard let self, outcome != .failed else { return }
-            self.store.markUsed(item.id)
+            self.store.markUsed(id)
             if outcome == .needsAccessibility { self.showAccessibilityHintOnce() }
         }
     }
@@ -391,19 +390,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func copy(_ item: ClipboardItem) {
-        let copied = pasteService.write(item, plainText: settings.preferPlainText)
-        if copied { store.markUsed(item.id) }
-        handleClipboardWrite(copied)
-    }
-
     private func copyText(_ text: String) {
         handleClipboardWrite(pasteService.writeText(text))
     }
 
     private func handleClipboardWrite(_ copied: Bool) {
         if copied {
-            closePanel()
+            closePanel(.didWrite)
         } else {
             viewState.noteWriteFailure()
         }
@@ -458,10 +451,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .dismiss:
             if viewState.showActions { viewState.showActions = false } else { closePanel() }
         case .move(let offset): viewState.select(offset: offset)
-        case .paste:
-            if let item = viewState.selectedItem { paste(item) }
-        case .copy:
-            if let item = viewState.selectedItem { copy(item) }
+        case .perform(let action):
+            if let item = viewState.selectedItem { paste(item, action: action) }
+        case .toggleContinuousPaste:
+            viewState.continuousPaste.toggle()
         case .pin:
             guard let item = viewState.selectedItem else { return false }
             togglePin(item.id)

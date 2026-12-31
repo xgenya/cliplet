@@ -60,13 +60,94 @@ final class PanelInteractionTests: XCTestCase {
         let enter = try key(kVK_Return, "\r")
         let keys = try [
             enter, key(kVK_ANSI_KeypadEnter, "\r"), key(kVK_Return, "\r", flags: .command),
+            key(kVK_Return, "\r", flags: .shift), key(kVK_ANSI_P, "p", flags: [.command, .shift]),
             key(kVK_UpArrow, "\u{F700}"), key(kVK_DownArrow, "\u{F701}"), key(kVK_Escape, "\u{1B}"),
         ]
         for event in keys {
             XCTAssertEqual(PanelKeyCommand.resolve(event, responder: editor, showingActions: false), .passThrough)
         }
         editor.unmarkText()
-        XCTAssertEqual(PanelKeyCommand.resolve(enter, responder: editor, showingActions: false), .paste)
+        XCTAssertEqual(PanelKeyCommand.resolve(enter, responder: editor, showingActions: false), .perform(.paste))
+    }
+
+    func testReturnShortcutsRequireExactModifiersAndDoNotRepeatOrBypassActions() throws {
+        let shortcuts: [(NSEvent.ModifierFlags, PasteAction)] = [([], .paste), (.shift, .plainText), (.command, .copy)]
+        for code in [kVK_Return, kVK_ANSI_KeypadEnter] {
+            for (flags, action) in shortcuts {
+                let event = try key(code, "\r", flags: flags.union([.capsLock, .numericPad]))
+                XCTAssertEqual(PanelKeyCommand.resolve(event, responder: nil, showingActions: false), .perform(action))
+                XCTAssertEqual(PanelKeyCommand.resolve(event, responder: nil, showingActions: true), .passThrough)
+                let held = try key(code, "\r", flags: flags, repeatKey: true)
+                for menu in [true, false] {
+                    XCTAssertEqual(PanelKeyCommand.resolve(held, responder: nil, showingActions: menu), .ignore)
+                }
+            }
+            for extra in [NSEvent.ModifierFlags.command, .option, .control, .function] {
+                let event = try key(code, "\r", flags: [.shift, extra])
+                XCTAssertEqual(PanelKeyCommand.resolve(event, responder: nil, showingActions: false), .passThrough)
+            }
+        }
+    }
+
+    func testContinuousPasteShortcutIsDistinctFromTheFilterAndNeverRepeats() throws {
+        let filter = try key(kVK_ANSI_P, "p", flags: .command)
+        XCTAssertEqual(PanelKeyCommand.resolve(filter, responder: nil, showingActions: false), .filter)
+        let toggle = try key(kVK_ANSI_P, "P", flags: [.command, .shift])
+        XCTAssertEqual(PanelKeyCommand.resolve(toggle, responder: nil, showingActions: false), .toggleContinuousPaste)
+        let held = try key(kVK_ANSI_P, "P", flags: [.command, .shift], repeatKey: true)
+        XCTAssertEqual(PanelKeyCommand.resolve(held, responder: nil, showingActions: false), .ignore)
+    }
+
+    func testContinuousPasteKeepsSelectionThroughWritesAndFocusChangesUntilExplicitClose() async {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let records = [fixtureItem("sample one"), fixtureItem("sample two"), fixtureItem("hidden")]
+        let store = ClipboardStore(
+            settings: settings, repository: MemoryHistoryRepository(items: records), maintenanceInterval: nil)
+        let state = ClipboardViewState(store: store)
+        XCTAssertTrue(state.requestDismissal(.didWrite))
+        XCTAssertTrue(state.requestDismissal(.lostFocus))
+        state.continuousPaste = true
+        state.filter = .text
+        state.query = "sample"
+        state.select(offset: 1)
+        let selected = state.selectedID
+        state.toggleActions()
+        XCTAssertTrue(state.showActions)
+        XCTAssertFalse(state.requestDismissal(.lostFocus))
+        XCTAssertFalse(state.showActions)
+        state.noteWriteFailure()
+        XCTAssertTrue(state.writeFailed)
+        XCTAssertFalse(state.requestDismissal(.didWrite))
+        XCTAssertFalse(state.writeFailed)
+        XCTAssertFalse(state.requestDismissal(.lostFocus))
+        XCTAssertEqual(state.selectedID, selected)
+        XCTAssertEqual(state.query, "sample")
+        XCTAssertEqual(state.filter, .text)
+        state.select(offset: -1)
+        XCTAssertNotEqual(state.selectedID, selected)
+        XCTAssertFalse(state.requestDismissal(.didWrite))
+        XCTAssertTrue(state.requestDismissal(.close))
+        XCTAssertFalse(state.continuousPaste)
+        state.notePanelPresented()
+        XCTAssertTrue(state.requestDismissal(.didWrite))
+    }
+
+    func testPlainTextActionOnlyAppearsForTextualItemsAndFollowsAutomaticPaste() {
+        for kind in ClipboardKind.allCases {
+            var item = fixtureItem("Text, file metadata or recognized text")
+            item.kind = kind
+            let isText = kind != .file && kind != .image
+            XCTAssertEqual(
+                PasteAction.available(for: item, automatic: true),
+                isText ? [.paste, .plainText, .copy] : [.paste, .copy])
+            XCTAssertEqual(
+                PasteAction.available(for: item, automatic: false),
+                isText ? [.copy, .plainText] : [.copy])
+        }
+        var missing = fixtureItem()
+        missing.text = nil
+        XCTAssertFalse(missing.supportsPlainText)
     }
 
     func testHeldDeletePinAndReturnCannotActOnAnotherItemAfterMenuDismissal() throws {

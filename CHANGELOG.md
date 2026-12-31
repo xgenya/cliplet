@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- Hold Shift and click the paste button or press Shift-Return to paste plain text once. With automatic
+  paste off, the same action copies plain text. The original entry and default formatting are preserved.
+- Continuous Paste keeps the panel open across copies, pastes and app switches. Toggle it in the footer
+  or with Shift-Command-P. Closing the panel ends the session.
+
 ### Changed
 
+- Updating an entry's usage count preserves the current search results and date groups.
 - Settings now uses a compact macOS sidebar, grouped controls and a selectable list of excluded apps.
   Press Command-F to search for settings in Chinese or English and Return to open the first match.
 

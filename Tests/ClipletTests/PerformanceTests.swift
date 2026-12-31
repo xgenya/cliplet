@@ -4,6 +4,23 @@ import XCTest
 /// Opt-in, release-mode measurements. CI archives the report rather than imposing
 /// a machine-dependent wall-clock threshold on developer laptops.
 final class PerformanceTests: XCTestCase {
+    @MainActor
+    func testRepeatedPasteWithTenThousandSearchResults() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let items = (0..<10_000).map { fixtureItem("Sample clipboard entry \($0)") }
+        let store = ClipboardStore(
+            settings: settings, repository: MemoryHistoryRepository(items: items), maintenanceInterval: nil)
+        let state = ClipboardViewState(store: store)
+        state.query = "clipboard"
+        let item = try XCTUnwrap(state.selectedItem)
+        measure(metrics: [XCTClockMetric()]) {
+            store.markUsed(item.id)
+        }
+        XCTAssertEqual(state.visibleItems.count, items.count)
+        XCTAssertEqual(state.selectedItem?.useCount, store.items.first?.useCount)
+    }
+
     func testGroupTenThousandHistoryRows() throws {
         // The most recent entry is pinned. Use noon so Today also has unpinned rows.
         var calendar = Calendar(identifier: .gregorian)

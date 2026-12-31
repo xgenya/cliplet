@@ -51,6 +51,14 @@ Cliplet runs on **Apple Silicon Macs with macOS 26 or later**. The download incl
 
 Open history with <kbd>⌥ V</kbd>, type a few letters, then use ↑ and ↓ to preview a match. Press <kbd>↩</kbd> to paste it into the app you were using. Cliplet groups entries by day and keeps pinned items at the top.
 
+### Paste as plain text once
+
+Select text, a link, an email address or a color. Hold <kbd>⇧</kbd> to reveal **Paste as Plain Text** in the footer. Click it or press <kbd>⇧ ↩</kbd> to strip formatting for this paste while keeping indentation and line breaks. The original entry and your preferences stay unchanged. With automatic paste off, the same shortcut copies plain text to the clipboard.
+
+### Continuous Paste
+
+Click **Continuous Paste** in the footer or press <kbd>⇧ ⌘ P</kbd>. The panel stays open after each paste and keeps its position, search and selection. Move the cursor in the destination app, then double-click another entry or press <kbd>⌥ V</kbd> to return to the panel and select with the keyboard. Closing the panel ends the session.
+
 ### Search inside images
 
 In the example below, a search for `fuji` finds **Sunrise postcard** because the word appears in the picture. Cliplet uses Apple Vision to recognize text and QR codes on your Mac. Press <kbd>⌘ K</kbd> and choose **Copy Text from Image or QR** to reuse the text.
@@ -75,7 +83,9 @@ Change the global shortcut in **Settings → General**. The other shortcuts work
 | `⌥ V` | Show or hide history |
 | `↑` / `↓` | Select an entry |
 | `↩` | Paste into the active app |
+| `⇧ ↩` | Paste as plain text once |
 | `⌘ ↩` | Copy without pasting |
+| `⇧ ⌘ P` | Toggle Continuous Paste |
 | `⌘ K` | Open or close Actions |
 | `⌘ .` | Pin or unpin |
 | `⌘ E` | Rename an entry |

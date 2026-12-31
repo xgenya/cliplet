@@ -112,6 +112,38 @@ final class HistoryRenderingTests: XCTestCase {
     }
 
     @MainActor
+    func testRepeatedUsageUpdatesOnlyVisibleMetadataAndDoesNotRegroupOrReselect() async throws {
+        let (settings, cleanup) = isolatedSettings()
+        defer { cleanup() }
+        let items = [fixtureItem("match one"), fixtureItem("hidden"), fixtureItem("match two", pinned: true)]
+        let store = ClipboardStore(
+            settings: settings, repository: MemoryHistoryRepository(items: items), maintenanceInterval: nil)
+        store.markUsed(items[1].id)
+        let state = ClipboardViewState(store: store)
+        XCTAssertEqual(state.item(for: items[1].id)?.useCount, 1)
+        state.query = "match"
+        state.selectedID = items[0].id
+        var rowChanges = 0
+        let rows = state.$listRows.dropFirst().sink { _ in rowChanges += 1 }
+        defer { rows.cancel() }
+        for item in items { store.markUsed(item.id) }
+        XCTAssertEqual(state.selectedID, items[0].id)
+        XCTAssertEqual(state.selectedItem?.useCount, 1)
+        XCTAssertEqual(state.item(for: items[2].id)?.useCount, 1)
+        XCTAssertNil(state.item(for: items[1].id))
+        XCTAssertEqual(state.visibleItems.map(\.id), [items[2].id, items[0].id])
+        XCTAssertEqual(rowChanges, 0)
+        state.query = ""
+        XCTAssertEqual(state.item(for: items[1].id)?.useCount, 2)
+        store.markUsed(items[0].id)
+        XCTAssertEqual(state.selectedItem?.useCount, 2)
+        XCTAssertEqual(rowChanges, 1)
+        store.rename(items[0].id, to: "new title")
+        XCTAssertEqual(state.selectedItem?.customName, "new title")
+        XCTAssertEqual(rowChanges, 2)
+    }
+
+    @MainActor
     func testRowTitleBoundsLongTextWithoutChangingClipboardContent() {
         let text = String(repeating: "a", count: 1_000_000)
         let item = fixtureItem(text)

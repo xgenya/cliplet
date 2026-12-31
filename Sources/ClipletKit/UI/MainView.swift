@@ -13,11 +13,11 @@ private enum OverlayMetrics {
 }
 
 struct MainView: View {
-    @ObservedObject var store: ClipboardStore
+    let store: ClipboardStore
     @ObservedObject var viewState: ClipboardViewState
     @ObservedObject var settings: AppSettings
-    let onPaste: (ClipboardItem) -> Void
-    let onCopy: (ClipboardItem) -> Void
+    let onPaste: (ClipboardItem, PasteAction) -> Void
+    let onOpen: (ClipboardItem) -> Void
     let onCopyText: (String) -> Void
     let onRename: (ClipboardItem) -> Void
     let onTogglePin: (UUID) -> Void
@@ -35,7 +35,7 @@ struct MainView: View {
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
-            footer
+            ClipboardFooter(viewState: viewState, settings: settings, onPaste: onPaste, onSettings: onSettings)
         }
         .overlay(alignment: .bottomTrailing) {
             ZStack(alignment: .bottomTrailing) {
@@ -47,7 +47,6 @@ struct MainView: View {
                     ClipboardActionsMenu(actions: actions(for: item), focus: $focusedField) {
                         viewState.consumeAction(for: item.id, presentation: presentation)
                     }
-                    .id(item.id)
                     .id(presentation)
                     .frame(width: OverlayMetrics.actionPanelWidth)
                     .floatingPanelSurface(cornerRadius: OverlayMetrics.cornerRadius)
@@ -78,12 +77,9 @@ struct MainView: View {
         }
         .frame(minWidth: OverlayMetrics.minimumWidth, minHeight: OverlayMetrics.minimumHeight)
         .environment(\.locale, L10n.locale)
-        .onAppear { viewState.selectFirstIfNeeded() }
         .onChange(of: viewState.showActions) { _, presented in
             focusedField = presented ? .actions : .history
         }
-        .onChange(of: viewState.query) { _, _ in viewState.selectFirstIfNeeded() }
-        .onChange(of: viewState.filter) { _, _ in viewState.selectFirstIfNeeded() }
         .confirmationDialog(L10n.tr("Clear Clipboard History?"), isPresented: $showDeleteConfirmation) {
             Button(L10n.tr("Clear Unpinned History"), role: .destructive) { store.clearUnpinned() }
             Button(L10n.tr("Cancel"), role: .cancel) {}
@@ -176,27 +172,8 @@ struct MainView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.top, 12)
                                 .padding(.bottom, 5)
-                        case .item(let item):
-                            ClipboardRow(item: item, language: settings.language)
-                                .padding(.horizontal, 10)
-                                .frame(height: 36)
-                                .background(
-                                    viewState.selectedID == item.id
-                                        ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 7)
-                                )
-                                .contentShape(Rectangle())
-                                .onTapGesture { viewState.selectedID = item.id }
-                                // Selection must not wait for the double-click timeout.
-                                .simultaneousGesture(TapGesture(count: 2).onEnded { onPaste(item) })
-                                .contextMenu { contextMenu(for: item) }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(
-                                    viewState.selectedID == item.id ? [.isSelected, .isButton] : [.isButton]
-                                )
-                                .accessibilityAction { viewState.selectedID = item.id }
-                                .accessibilityHint(L10n.tr("Double-click to paste"))
-                                .id(item.id)
+                        case .item(let id):
+                            if let item = viewState.item(for: id) { historyRow(item) }
                         }
                     }
                 }
@@ -213,6 +190,30 @@ struct MainView: View {
                 }
             }
         }
+    }
+
+    private func historyRow(_ item: ClipboardItem) -> some View {
+        let selected = viewState.selectedID == item.id
+        return ClipboardRow(item: item)
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(
+                selected
+                    ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07) : .clear,
+                in: RoundedRectangle(cornerRadius: 7)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture { viewState.selectedID = item.id }
+            // Selection must not wait for the double-click timeout.
+            .simultaneousGesture(TapGesture(count: 2).onEnded { onPaste(item, .paste) })
+            .contextMenu { contextMenu(for: item) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(
+                selected ? [.isSelected, .isButton] : [.isButton]
+            )
+            .accessibilityAction { viewState.selectedID = item.id }
+            .accessibilityHint(L10n.tr(settings.pasteAutomatically ? "Double-click to paste" : "Double-click to copy"))
+            .id(item.id)
     }
 
     @ViewBuilder private var preview: some View {
@@ -268,7 +269,7 @@ struct MainView: View {
                     metadataRow("Files", value: item.fileURLs.count.formatted(.number.locale(L10n.locale)))
                 }
             }
-            if let text = item.text, item.kind != .image && item.kind != .file {
+            if item.supportsPlainText, let text = item.text {
                 metadataRow("Characters", value: text.count.formatted(.number.locale(L10n.locale)))
             }
             metadataRow("First Copied", value: L10n.date(item.createdAt))
@@ -286,109 +287,12 @@ struct MainView: View {
         }
     }
 
-    private var footer: some View {
-        HStack(spacing: 12) {
-            if viewState.writeFailed {
-                let message = L10n.tr("Couldn’t copy this entry. Try again or choose another.")
-                Label {
-                    Text(message)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                }
-                .onAppear { AccessibilityNotification.Announcement(message).post() }
-            } else {
-                Image(systemName: settings.isPaused ? "pause.circle.fill" : "clipboard")
-                    .foregroundStyle(settings.isPaused ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                Text(L10n.tr("Clipboard History")).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button {
-                if let item = viewState.selectedItem { onPaste(item) }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(L10n.tr(settings.pasteAutomatically ? "Paste to Active App" : "Copy to Clipboard"))
-                    KeyCap(value: "↵")
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(viewState.selectedItem == nil)
-            Divider().frame(height: 16)
-            Button {
-                viewState.toggleActions()
-            } label: {
-                HStack(spacing: 8) {
-                    Text(L10n.tr("Actions"))
-                    KeyCap(value: "⌘")
-                    KeyCap(value: "K")
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(viewState.selectedItem == nil)
-            .help(L10n.tr("Actions (⌘K)"))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                viewState.showActions ? Color.primary.opacity(0.08) : .clear,
-                in: RoundedRectangle(cornerRadius: 10))
-            if viewState.selectedItem == nil {
-                Button(action: onSettings) { Image(systemName: "gearshape") }
-                    .buttonStyle(.plain).help(L10n.tr("Settings…"))
-            }
-        }
-        .font(.system(size: 12))
-        .padding(.horizontal, 16)
-        .frame(height: 42)
-        .background(.primary.opacity(0.025))
-    }
-
     @ViewBuilder private func contextMenu(for item: ClipboardItem) -> some View {
-        if settings.pasteAutomatically {
-            Button {
-                onPaste(item)
-            } label: {
-                Label(L10n.tr("Paste to Active App"), systemImage: "arrow.turn.down.left")
+        ForEach(actions(for: item)) { action in
+            if action.startsGroup { Divider() }
+            Button(role: action.destructive ? .destructive : nil, action: action.perform) {
+                Label(action.title, systemImage: action.symbol)
             }
-        }
-        Button {
-            onCopy(item)
-        } label: {
-            Label(L10n.tr("Copy to Clipboard"), systemImage: "doc.on.doc")
-        }
-        if item.linkURL != nil {
-            Button {
-                open(item)
-            } label: {
-                Label(L10n.tr("Open Link"), systemImage: "safari")
-            }
-        }
-        if item.kind == .file {
-            Button {
-                open(item)
-            } label: {
-                Label(L10n.tr("Show in Finder"), systemImage: "folder")
-            }
-        }
-        Divider()
-        Button {
-            onRename(item)
-        } label: {
-            Label(L10n.tr("Rename"), systemImage: "pencil")
-        }
-        Button {
-            onTogglePin(item.id)
-        } label: {
-            Label(item.isPinned ? L10n.tr("Unpin") : L10n.tr("Pin"), systemImage: item.isPinned ? "pin.slash" : "pin")
-        }
-        Button(role: .destructive) {
-            store.delete(item.id)
-        } label: {
-            Label(L10n.tr("Delete"), systemImage: "trash")
-        }
-        Divider()
-        Button {
-            onSettings()
-        } label: {
-            Label(L10n.tr("Settings…"), systemImage: "gearshape")
         }
         Button(role: .destructive) {
             showDeleteConfirmation = true
@@ -398,61 +302,46 @@ struct MainView: View {
     }
 
     private func actions(for item: ClipboardItem) -> [ClipboardMenuAction] {
-        var actions: [ClipboardMenuAction] = []
-        if settings.pasteAutomatically {
-            actions.append(
-                .init(
-                    id: "paste", title: L10n.tr("Paste to Active App"), symbol: "arrow.turn.down.left",
-                    keys: ["↵"], group: 0, perform: { onPaste(item) }))
+        let automatic = settings.pasteAutomatically
+        var actions = PasteAction.available(for: item, automatic: automatic).map { action in
+            ClipboardMenuAction(
+                id: action.rawValue, title: action.title(automatic: automatic), symbol: action.symbol,
+                key: .return, modifiers: action.modifiers, perform: { onPaste(item, action) })
         }
-        actions.append(
-            .init(
-                id: "copy", title: L10n.tr("Copy to Clipboard"), symbol: "clipboard",
-                keys: ["⌘", "↵"], key: .return, modifiers: .command, group: 0, perform: { onCopy(item) }))
         if item.linkURL != nil || item.kind == .file {
             actions.append(
                 .init(
                     id: "open", title: L10n.tr(item.kind == .file ? "Show in Finder" : "Open Link"),
-                    symbol: item.kind == .file ? "folder" : "safari", keys: ["⌘", "O"],
-                    key: "o", modifiers: .command, group: 0, perform: { open(item) }))
+                    symbol: item.kind == .file ? "folder" : "safari", key: "o", modifiers: .command,
+                    perform: { onOpen(item) }))
         }
         if item.kind == .image, let recognized = item.text, !recognized.isEmpty {
             actions.append(
                 .init(
                     id: "ocr", title: L10n.tr("Copy Text from Image or QR"), symbol: "text.viewfinder",
-                    group: 0, perform: { onCopyText(recognized) }))
+                    perform: { onCopyText(recognized) }))
         }
         actions += [
             .init(
-                id: "rename", title: L10n.tr("Rename Entry"), symbol: "pencil", keys: ["⌘", "E"],
-                key: "e", modifiers: .command, group: 1, perform: { onRename(item) }),
+                id: "rename", title: L10n.tr("Rename Entry"), symbol: "pencil", key: "e",
+                modifiers: .command, startsGroup: true, perform: { onRename(item) }),
             .init(
                 id: "pin", title: L10n.tr(item.isPinned ? "Unpin Entry" : "Pin Entry"),
-                symbol: item.isPinned ? "pin.slash" : "pin", keys: ["⌘", "."],
-                key: ".", modifiers: .command, group: 1, perform: { onTogglePin(item.id) }),
+                symbol: item.isPinned ? "pin.slash" : "pin", key: ".", modifiers: .command,
+                perform: { onTogglePin(item.id) }),
             .init(
-                id: "delete", title: L10n.tr("Delete Entry"), symbol: "trash", keys: ["⌃", "X"],
-                key: "x", modifiers: .control, group: 1, destructive: true, perform: { store.delete(item.id) }),
+                id: "delete", title: L10n.tr("Delete Entry"), symbol: "trash", key: "x",
+                modifiers: .control, destructive: true, perform: { store.delete(item.id) }),
             .init(
-                id: "settings", title: L10n.tr("Settings…"), symbol: "gearshape", keys: ["⌘", ","],
-                key: ",", modifiers: .command, group: 2, perform: onSettings),
+                id: "settings", title: L10n.tr("Settings…"), symbol: "gearshape", key: ",",
+                modifiers: .command, startsGroup: true, perform: onSettings),
         ]
         return actions
-    }
-
-    private func open(_ item: ClipboardItem) {
-        if let url = item.linkURL {
-            NSWorkspace.shared.open(url)
-        } else if item.kind == .file, let url = item.fileURLs.first {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
-        viewState.showActions = false
     }
 }
 
 private struct ClipboardRow: View {
     let item: ClipboardItem
-    let language: AppLanguage
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -469,7 +358,6 @@ private struct ClipboardRow: View {
                 .frame(width: OverlayMetrics.sourceIconSize, height: OverlayMetrics.sourceIconSize)
                 .accessibilityHidden(true)
         }
-
     }
 
     @ViewBuilder private var thumbnail: some View {
@@ -486,7 +374,6 @@ private struct ClipboardRow: View {
         } else {
             Image(systemName: item.kind.symbol).symbolRenderingMode(.hierarchical).font(.system(size: 15))
                 .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-
         }
     }
 }
@@ -510,18 +397,5 @@ private extension Color {
         self.init(
             red: Double(rgba >> 24) / 255, green: Double((rgba >> 16) & 0xff) / 255,
             blue: Double((rgba >> 8) & 0xff) / 255, opacity: Double(rgba & 0xff) / 255)
-    }
-}
-
-// Raycast-style command-panel rhythm: compact rows, restrained surfaces and visible keycaps.
-private struct KeyCap: View {
-    let value: String
-    var body: some View {
-        Text(value).font(.system(size: 11, weight: .medium, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 5).frame(height: 20)
-            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
-            .overlay { RoundedRectangle(cornerRadius: 4).stroke(.primary.opacity(0.05)) }
-            .accessibilityHidden(true)
     }
 }
