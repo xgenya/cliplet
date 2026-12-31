@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Settings now uses a compact macOS sidebar, grouped controls and a selectable list of excluded apps.
+  Press Command-F to search for settings in Chinese or English and Return to open the first match.
+
 ## 0.1.0 — 2026-12-31
 
 ### Added

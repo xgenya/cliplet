@@ -42,8 +42,8 @@
 "Cut" = "剪切";
 "Delete" = "删除";
 "Delete Entry" = "删除条目";
-"Disabled Applications" = "排除的应用";
-"Disabled application bundle identifiers" = "排除的应用标识符";
+"Excluded Applications" = "排除的应用";
+"Excluded application bundle identifiers" = "排除的应用标识符";
 "Double-click to paste" = "双击以粘贴";
 "Earlier" = "更早";
 "Edit" = "编辑";
@@ -71,6 +71,7 @@
 "Maximum Entries" = "最多保留条目";
 "Minimize" = "最小化";
 "No Clipboard History" = "暂无剪贴板历史";
+"No Excluded Applications" = "没有排除的应用";
 "No Results" = "没有匹配结果";
 "Open Clipboard History" = "打开剪贴板历史";
 "Open Link" = "打开链接";
@@ -98,6 +99,8 @@
 "Return to the previous app and paste the selected entry." = "返回之前的应用并粘贴所选条目。";
 "Save" = "保存";
 "Save supported clipboard content locally on this Mac." = "将支持的剪贴板内容保存在此 Mac 上。";
+"Search" = "搜索";
+"Search Settings" = "搜索设置";
 "Search Clipboard History" = "搜索剪贴板历史…";
 "Search clipboard history" = "搜索剪贴板历史";
 "Select All" = "全选";
@@ -119,7 +122,7 @@
 "Your history settings will permanently delete this entry if you unpin it." = "根据当前历史记录保留设置，取消置顶会立即永久删除此条目。";
 "Unpinned Entries" = "未置顶条目";
 "Used %d×" = "已使用 %d 次";
-"Version %@ (%@)" = "版本 %@ (%@)";
+"Version" = "版本";
 "Window" = "窗口";
 "Yesterday" = "昨天";
 "Make Cliplet feel at home on your Mac." = "设置语言、启动方式和快捷键。";

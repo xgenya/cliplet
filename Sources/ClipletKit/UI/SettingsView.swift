@@ -5,109 +5,123 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, clipboard, history, privacy, about
-
-    var id: Self { self }
-    @MainActor var title: String {
-        switch self {
-        case .general: return L10n.tr("General")
-        case .clipboard: return L10n.tr("Clipboard")
-        case .history: return L10n.tr("History")
-        case .privacy: return L10n.tr("Privacy")
-        case .about: return L10n.tr("About")
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .general: return "gearshape"
-        case .clipboard: return "doc.on.clipboard"
-        case .history: return "clock.arrow.circlepath"
-        case .privacy: return "hand.raised"
-        case .about: return "info.circle"
-        }
-    }
-
-}
-
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
-    @ObservedObject var store: ClipboardStore
-    @State private var selectedTab: SettingsTab? = .general
-    @State private var history: [SettingsTab] = [.general]
-    @State private var historyIndex = 0
-    @State private var navigatingHistory = false
+    let store: ClipboardStore
+    let searchRequests: PassthroughSubject<Void, Never>
+    @State private var navigation = SettingsNavigation()
+    @State private var searchText = ""
+    @FocusState private var searchFocused: Bool
 
-    private var activeTab: SettingsTab { selectedTab ?? .general }
+    private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var results: [SettingsTab.Match] {
+        SettingsTab.matches(for: searchText, language: settings.language)
+    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
-            List(selection: $selectedTab) {
-                ForEach(SettingsTab.allCases) { tab in
-                    sidebarRow(tab).tag(tab)
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationTitle(L10n.tr("Settings"))
-            .toolbar(removing: .sidebarToggle)
-            .scrollEdgeEffectStyle(.soft, for: .all)
-            // Match the reference's 180-point Xcode category column.
-            .navigationSplitViewColumnWidth(min: 180, ideal: 180, max: 180)
+            sidebar
+                .navigationTitle(L10n.tr("Settings"))
+                .toolbar(removing: .sidebarToggle)
+                .navigationSplitViewColumnWidth(232)
         } detail: {
-            detail(for: activeTab)
+            detail(for: navigation.current)
                 .id(settings.language)
-                .navigationTitle(activeTab.title)
-                .toolbar(removing: .title)
+                .navigationTitle(navigation.current.title)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .navigationTitle(L10n.tr("Settings"))
-        // The split view supplies the full-height surfaces. A separate toolbar
-        // background creates an inset edge above the native sidebar divider.
-        .toolbarBackground(.hidden, for: .windowToolbar)
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 760, minHeight: 520)
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                ControlGroup {
-                    Button(action: goBack) {
-                        Label(L10n.tr("Back"), systemImage: "chevron.left")
-                    }
-                    .disabled(historyIndex == 0)
-                    .keyboardShortcut("[", modifiers: .command)
-                    .help(L10n.tr("Back"))
-                    Button(action: goForward) {
-                        Label(L10n.tr("Forward"), systemImage: "chevron.right")
-                    }
-                    .disabled(historyIndex >= history.count - 1)
-                    .keyboardShortcut("]", modifiers: .command)
-                    .help(L10n.tr("Forward"))
+            ToolbarItemGroup(placement: .navigation) {
+                Button {
+                    endSearch()
+                    navigation.goBack()
+                } label: {
+                    Label(L10n.tr("Back"), systemImage: "chevron.backward")
                 }
-                .controlGroupStyle(.navigation)
-                .labelStyle(.iconOnly)
+                .disabled(!navigation.canGoBack)
+                .keyboardShortcut("[", modifiers: .command)
+                .help(L10n.tr("Back"))
+                Button {
+                    endSearch()
+                    navigation.goForward()
+                } label: {
+                    Label(L10n.tr("Forward"), systemImage: "chevron.forward")
+                }
+                .disabled(!navigation.canGoForward)
+                .keyboardShortcut("]", modifiers: .command)
+                .help(L10n.tr("Forward"))
             }
-            ToolbarItem(placement: .navigation) {
-                Text(activeTab.title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .sharedBackgroundVisibility(.hidden)
         }
+        .searchable(text: $searchText, placement: .sidebar, prompt: Text(L10n.tr("Search")))
+        .searchFocused($searchFocused)
+        .onKeyPress(.return, phases: .down) { key in
+            // The sidebar's native search field selects its text on Return.
+            // Leave candidate confirmation to the input method.
+            guard searchFocused, key.modifiers.isEmpty, !query.isEmpty, let first = results.first,
+                (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true
+            else { return .ignored }
+            // Let the sidebar finish processing the key before replacing its filtered rows.
+            DispatchQueue.main.async {
+                navigation.select(first.tab)
+                endSearch()
+            }
+            return .handled
+        }
+        .onReceive(searchRequests) { searchFocused = true }
         .environment(\.locale, L10n.locale)
-        .onChange(of: selectedTab) { _, newValue in record(newValue) }
     }
 
-    private func sidebarRow(_ tab: SettingsTab) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: tab.symbol)
-                .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(activeTab == tab ? Color.white : Color.blue)
-                .frame(width: 20, height: 22)
-                .accessibilityHidden(true)
-            Text(tab.title)
-                .font(.system(size: 13, weight: activeTab == tab ? .semibold : .regular))
+    private var sidebar: some View {
+        let matches = results
+        return List(
+            selection: Binding<SettingsTab?>(
+                get: { navigation.current },
+                set: { if let tab = $0 { navigation.select(tab) } }
+            )
+        ) {
+            ForEach(matches) { result in
+                let tab = result.tab
+                if tab == .about && query.isEmpty {
+                    HStack(spacing: 4) {
+                        AppBrandIcon(size: 44)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(AppBrand.name).font(.headline)
+                            Text(L10n.tr("About Cliplet")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 3)
+                    .tag(tab)
+                } else {
+                    HStack(spacing: 10) {
+                        SettingsIcon(tab: tab)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tab.title)
+                                .fontWeight(query.isEmpty && navigation.current == tab ? .semibold : .regular)
+                            if let subtitle = result.subtitle {
+                                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.leading, 2)
+                    .padding(.vertical, 2)
+                    .tag(tab)
+                }
+            }
+            if matches.isEmpty {
+                Text(L10n.tr("No Results")).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(.top, 12)
+                    .selectionDisabled()
+            }
         }
-        .padding(.leading, 3)
-        .padding(.vertical, 1)
+        .listStyle(.sidebar)
+        .scrollEdgeEffectStyle(.soft, for: .all)
+    }
+
+    private func endSearch() {
+        searchText = ""
+        searchFocused = false
     }
 
     @ViewBuilder private func detail(for tab: SettingsTab) -> some View {
@@ -123,30 +137,43 @@ struct SettingsView: View {
     private var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return L10n.format("Version %@ (%@)", version, build)
+        return "\(version) (\(build))"
+    }
+}
+
+private struct SettingsIcon: View {
+    let tab: SettingsTab
+
+    private var symbol: String {
+        switch tab {
+        case .general: "gear"
+        case .clipboard: "clipboard.fill"
+        case .history: "clock.arrow.circlepath"
+        case .privacy: "hand.raised.fill"
+        case .about: "info.circle"
+        }
     }
 
-    private func goBack() {
-        guard historyIndex > 0 else { return }
-        navigatingHistory = true
-        historyIndex -= 1
-        selectedTab = history[historyIndex]
-        DispatchQueue.main.async { navigatingHistory = false }
+    private var tint: Color {
+        switch tab {
+        case .general: .gray
+        case .clipboard: .blue
+        case .history: .orange
+        case .privacy: .indigo
+        case .about: .blue
+        }
     }
 
-    private func goForward() {
-        guard historyIndex < history.count - 1 else { return }
-        navigatingHistory = true
-        historyIndex += 1
-        selectedTab = history[historyIndex]
-        DispatchQueue.main.async { navigatingHistory = false }
-    }
-
-    private func record(_ tab: SettingsTab?) {
-        guard !navigatingHistory, let tab, history[historyIndex] != tab else { return }
-        if historyIndex < history.count - 1 { history = Array(history.prefix(historyIndex + 1)) }
-        history.append(tab)
-        historyIndex = history.count - 1
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        Image(systemName: symbol)
+            .font(.system(size: tab == .general ? 15 : 13, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(tint.gradient, in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.12), radius: 0.75, y: 0.5)
+            .accessibilityHidden(true)
     }
 }
 
@@ -156,30 +183,19 @@ private struct GeneralSettingsPane: View {
 
     var body: some View {
         Form {
-            Section(L10n.tr("Language")) {
-                Picker(selection: $settings.language) {
+            Section {
+                Picker(L10n.tr("Language"), selection: $settings.language) {
                     ForEach(AppLanguage.allCases) { language in
                         Text(language.title).tag(language)
                     }
-                } label: {
-                    settingLabel(L10n.tr("Language"), description: L10n.tr("Changes apply immediately."))
                 }
-                .pickerStyle(.menu)
-            }
-
-            Section(L10n.tr("System")) {
+                .help(L10n.tr("Changes apply immediately."))
                 Toggle(isOn: Binding(get: { settings.launchAtLogin }, set: { settings.setLaunchAtLogin($0) })) {
                     settingLabel(
                         L10n.tr("Launch at Login"),
                         description: L10n.tr("Keep clipboard history available after you sign in."))
                 }
-                .toggleStyle(.switch)
-                HStack(spacing: 12) {
-                    settingLabel(
-                        L10n.tr("Global Shortcut"),
-                        description: L10n.tr("Click the shortcut, then press a key combination.")
-                    )
-                    Spacer()
+                LabeledContent {
                     HStack(spacing: 8) {
                         ShortcutRecorder(shortcut: $settings.globalHotkey)
                         Button {
@@ -192,6 +208,10 @@ private struct GeneralSettingsPane: View {
                         .help(L10n.tr("Restore Default Shortcut"))
                         .accessibilityLabel(L10n.tr("Restore Default Shortcut"))
                     }
+                } label: {
+                    settingLabel(
+                        L10n.tr("Global Shortcut"),
+                        description: L10n.tr("Click the shortcut, then press a key combination."))
                 }
                 if !settings.hotkeyRegistrationSucceeded {
                     Label(
@@ -204,22 +224,21 @@ private struct GeneralSettingsPane: View {
             }
 
             Section(L10n.tr("Panel")) {
-                VStack(alignment: .leading, spacing: 8) {
-                    settingLabel(
-                        L10n.tr("Liquid Glass"),
-                        description: L10n.tr("Choose between a clearer panel and more legible content."))
-                    PanelGlassPreview(
-                        look: PanelGlass.look(
-                            legibility: settings.panelLegibility, unrestricted: settings.panelUnrestrictedGlass),
-                        animation: settings.panelAnimation, replay: animationReplay)
+                PanelGlassPreview(
+                    look: PanelGlass.look(
+                        legibility: settings.panelLegibility, unrestricted: settings.panelUnrestrictedGlass),
+                    animation: settings.panelAnimation, replay: animationReplay)
+                LabeledContent(L10n.tr("Liquid Glass")) {
                     Slider(value: $settings.panelLegibility, in: 0...1) {
                         Text(L10n.tr("Liquid Glass"))
                     } minimumValueLabel: {
-                        Text(L10n.tr("Clear")).font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.tr("Clear")).font(.callout)
                     } maximumValueLabel: {
-                        Text(L10n.tr("Legible")).font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.tr("Legible")).font(.callout)
                     }
                     .labelsHidden()
+                    .frame(maxWidth: 280)
+                    .help(L10n.tr("Choose between a clearer panel and more legible content."))
                 }
                 Toggle(isOn: $settings.panelUnrestrictedGlass) {
                     settingLabel(
@@ -228,27 +247,27 @@ private struct GeneralSettingsPane: View {
                             "Allows clearer and fully opaque settings. Content may be hard to read over busy backgrounds."
                         ))
                 }
-                .toggleStyle(.switch)
-                HStack(spacing: 8) {
-                    Picker(selection: $settings.panelAnimation) {
-                        ForEach(PanelAnimation.offered) { animation in
-                            Text(animation.title).tag(animation)
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Picker(L10n.tr("Open Animation"), selection: $settings.panelAnimation) {
+                            ForEach(PanelAnimation.offered) { animation in
+                                Text(animation.title).tag(animation)
+                            }
                         }
-                    } label: {
-                        settingLabel(
-                            L10n.tr("Open Animation"),
-                            description: L10n.tr(
-                                "Reduce Motion in Accessibility settings replaces movement with a fade."))
+                        .labelsHidden()
+                        Button {
+                            animationReplay += 1
+                        } label: {
+                            Image(systemName: "play.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L10n.tr("Play Animation"))
+                        .accessibilityLabel(L10n.tr("Play Animation"))
                     }
-                    .pickerStyle(.menu)
-                    Button {
-                        animationReplay += 1
-                    } label: {
-                        Image(systemName: "play.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .help(L10n.tr("Play Animation"))
-                    .accessibilityLabel(L10n.tr("Play Animation"))
+                } label: {
+                    settingLabel(
+                        L10n.tr("Open Animation"),
+                        description: L10n.tr("Reduce Motion in Accessibility settings replaces movement with a fade."))
                 }
                 .onChange(of: settings.panelAnimation) { _, _ in animationReplay += 1 }
             }
@@ -289,7 +308,7 @@ private struct PanelGlassPreview: View {
     var body: some View {
         GeometryReader { proxy in
             let scale = min(
-                (proxy.size.width - 48) / Self.panelSize.width, (proxy.size.height - 40) / Self.panelSize.height)
+                (proxy.size.width - 48) / Self.panelSize.width, (proxy.size.height - 24) / Self.panelSize.height)
             ZStack {
                 background
                 // Laid out at the real panel size, then scaled, so proportions and
@@ -304,7 +323,7 @@ private struct PanelGlassPreview: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .frame(height: 340)
+        .frame(height: 164)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityHidden(true)
         .onChange(of: replay) { _, _ in playEntrance() }
@@ -414,7 +433,7 @@ private struct ShortcutRecorder: View {
         } label: {
             Text(recorder.isRecording ? L10n.tr("Press Shortcut…") : shortcut.displayString)
                 .font(.body.monospaced())
-                .frame(minWidth: 88)
+                .frame(minWidth: 54)
         }
         .buttonStyle(.bordered)
         .tint(recorder.isRecording ? .accentColor : nil)
@@ -472,29 +491,29 @@ final class ShortcutRecorderController: ObservableObject {
 
 private struct ClipboardSettingsPane: View {
     @ObservedObject var settings: AppSettings
+
     var body: some View {
         Form {
-            Section(L10n.tr("Clipboard")) {
+            Section {
                 Toggle(isOn: Binding(get: { !settings.isPaused }, set: { settings.isPaused = !$0 })) {
                     settingLabel(
                         L10n.tr("Record Clipboard History"),
                         description: L10n.tr("Save supported clipboard content locally on this Mac."))
                 }
-                .toggleStyle(.switch)
+            }
+
+            Section {
                 Toggle(isOn: $settings.pasteAutomatically) {
                     settingLabel(
                         L10n.tr("Paste to Active App"),
                         description: L10n.tr("Return to the previous app and paste the selected entry."))
                 }
-                .toggleStyle(.switch)
                 Toggle(isOn: $settings.preferPlainText) {
                     settingLabel(
                         L10n.tr("Prefer Plain Text"),
                         description: L10n.tr("Remove rich formatting when pasting text entries."))
                 }
-                .toggleStyle(.switch)
             }
-
         }
         .settingsFormStyle()
     }
@@ -552,17 +571,18 @@ private struct HistorySettingsPane: View {
         Form {
             Section(L10n.tr("Retention")) {
                 Picker(L10n.tr("Keep History For"), selection: $limit.days) {
-                    Text(L10n.tr("1 Day")).tag(1); Text(L10n.tr("1 Week")).tag(7); Text(L10n.tr("1 Month")).tag(30)
-                    Text(L10n.tr("3 Months")).tag(90); Text(L10n.tr("1 Year")).tag(365)
+                    Text(L10n.tr("1 Day")).tag(1)
+                    Text(L10n.tr("1 Week")).tag(7)
+                    Text(L10n.tr("1 Month")).tag(30)
+                    Text(L10n.tr("3 Months")).tag(90)
+                    Text(L10n.tr("1 Year")).tag(365)
                 }
-                .pickerStyle(.menu)
                 Toggle(isOn: $limit.isUnlimited) {
                     settingLabel(
                         L10n.tr("Unlimited Entries"),
                         description: L10n.tr("Keep every entry without a count limit.")
                     )
                 }
-                .toggleStyle(.switch)
                 LabeledContent(L10n.tr("Maximum Entries")) {
                     HStack(spacing: 8) {
                         TextField("", text: $limit.text, prompt: Text("10000"))
@@ -583,6 +603,7 @@ private struct HistorySettingsPane: View {
                         Spacer()
                         Button(L10n.tr("Cancel")) { limit = HistoryLimitDraft(settings: settings) }
                         Button(L10n.tr("Apply")) { applyLimit() }
+                            .buttonStyle(.borderedProminent)
                             .disabled(limit.value == nil)
                     }
                 }
@@ -631,15 +652,23 @@ private struct PrivacySettingsPane: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent(L10n.tr("Automatic Paste Permission")) {
-                    Label(
-                        L10n.tr(accessibilityGranted ? "Allowed" : "Not Allowed"),
-                        systemImage: accessibilityGranted ? "checkmark.circle.fill" : "circle"
-                    )
-                    .foregroundStyle(accessibilityGranted ? Color.green : Color.secondary)
-                }
-                Button(L10n.tr("Open Accessibility Settings…")) {
-                    PasteService.requestAccessibility()
+                LabeledContent {
+                    Button(L10n.tr("Open Accessibility Settings…")) {
+                        PasteService.requestAccessibility()
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.tr("Automatic Paste Permission"))
+                        HStack(spacing: 4) {
+                            Image(systemName: accessibilityGranted ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(accessibilityGranted ? Color.green : Color.secondary)
+                                .accessibilityHidden(true)
+                            Text(L10n.tr(accessibilityGranted ? "Allowed" : "Not Allowed"))
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.callout)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
             } header: {
                 Text(L10n.tr("Accessibility"))
@@ -648,28 +677,9 @@ private struct PrivacySettingsPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section {
-                ForEach(settings.excludedBundleIDs.sorted(), id: \.self) { identifier in
-                    HStack {
-                        SourceAppIcon(bundleIdentifier: identifier).frame(width: 28, height: 28)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(applicationName(identifier)).lineLimit(1)
-                            Text(identifier).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer()
-                        Button {
-                            settings.excludedBundleIDsText = settings.excludedBundleIDs.subtracting([identifier])
-                                .sorted().joined(separator: "\n")
-                        } label: {
-                            Image(systemName: "minus.circle").foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(L10n.tr("Remove Exclusion") + ": " + applicationName(identifier))
-                    }
-                    .padding(.vertical, 3)
-                }
-                Button(action: addApplications) { Label(L10n.tr("Add Application…"), systemImage: "plus") }
+                ExcludedApplications(settings: settings)
             } header: {
-                Text(L10n.tr("Disabled Applications"))
+                Text(L10n.tr("Excluded Applications"))
             } footer: {
                 Text(
                     L10n.tr(
@@ -680,15 +690,12 @@ private struct PrivacySettingsPane: View {
             }
             Section {
                 DisclosureGroup(L10n.tr("Advanced")) {
-                    Text(
-                        L10n.tr(
-                            "Enter one app bundle identifier per line."
-                        )
-                    )
-                    .font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.tr("Enter one app bundle identifier per line."))
+                        .font(.callout).foregroundStyle(.secondary)
                     TextEditor(text: $settings.excludedBundleIDsText)
-                        .font(.body.monospaced()).frame(minHeight: 160)
-                        .accessibilityLabel(L10n.tr("Disabled application bundle identifiers"))
+                        .font(.body.monospaced())
+                        .frame(minHeight: 144)
+                        .accessibilityLabel(L10n.tr("Excluded application bundle identifiers"))
                 }
             }
         }
@@ -697,11 +704,86 @@ private struct PrivacySettingsPane: View {
             accessibilityGranted = AXIsProcessTrusted()
         }
     }
+}
+
+private struct ExcludedApplications: View {
+    @ObservedObject var settings: AppSettings
+    @State private var selection: String?
+    private let rowHeight: CGFloat = 36
+
+    var body: some View {
+        let identifiers = settings.excludedBundleIDs.sorted()
+        VStack(spacing: 6) {
+            if identifiers.isEmpty {
+                Text(L10n.tr("No Excluded Applications"))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: rowHeight * 2)
+            } else {
+                List(identifiers, id: \.self, selection: $selection) { identifier in
+                    applicationRow(identifier)
+                        .frame(height: rowHeight)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                }
+                .accessibilityLabel(L10n.tr("Excluded Applications"))
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: rowHeight * CGFloat(min(identifiers.count, 6)))
+            }
+            Divider()
+            HStack(spacing: 6) {
+                Button(action: addApplications) {
+                    Label(L10n.tr("Add Application…"), systemImage: "plus")
+                        .frame(width: 22, height: 18)
+                }
+                .help(L10n.tr("Add Application…"))
+                Divider().frame(height: 14)
+                Button {
+                    guard let selection else { return }
+                    settings.excludedBundleIDsText = identifiers.filter { $0 != selection }.joined(separator: "\n")
+                    self.selection = nil
+                } label: {
+                    Label(L10n.tr("Remove Exclusion"), systemImage: "minus")
+                        .frame(width: 22, height: 18)
+                }
+                .help(L10n.tr("Remove Exclusion"))
+                .disabled(selection == nil)
+                Spacer()
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+        }
+        .onChange(of: identifiers) { _, updated in
+            if let selection, !updated.contains(selection) { self.selection = nil }
+        }
+    }
+
+    private func applicationRow(_ identifier: String) -> some View {
+        let name = applicationName(identifier)
+        return HStack(spacing: 8) {
+            WorkspaceIconView(source: .application(identifier), pixels: 64, fallback: "app.dashed")
+                .frame(width: 24, height: 24)
+                .accessibilityHidden(true)
+            Text(name)
+                .truncationMode(.middle)
+                .layoutPriority(1)
+            Spacer()
+            if name != identifier {
+                Text(identifier).font(.callout).foregroundStyle(.secondary).truncationMode(.middle)
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 6)
+        .help(identifier)
+        .accessibilityElement(children: .combine)
+    }
 
     private func applicationName(_ identifier: String) -> String {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else {
             let knownNames = [
-                "com.agilebits.onepassword7": "1Password 7", "com.bitwarden.desktop": "Bitwarden",
+                "com.1password.1password": "1Password", "com.agilebits.onepassword7": "1Password 7",
+                "com.bitwarden.desktop": "Bitwarden",
                 "com.lastpass.LastPass": "LastPass",
             ]
             return knownNames[identifier] ?? identifier
@@ -724,17 +806,21 @@ private struct PrivacySettingsPane: View {
 
 private struct AboutSettingsPane: View {
     let version: String
+
     var body: some View {
         Form {
             Section {
                 VStack(spacing: 12) {
-                    AppBrandIcon(size: 80)
+                    AppBrandIcon(size: 72)
                     Text(AppBrand.name).font(.title2.bold())
-                    Text(version).font(.callout).foregroundStyle(.secondary)
                     Text(L10n.tr("A private, native clipboard history for macOS."))
                         .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, 24)
+                .frame(maxWidth: .infinity).padding(.vertical, 12)
+            }
+            Section {
+                LabeledContent(L10n.tr("Version"), value: version)
+                    .textSelection(.enabled)
             }
             Section {
                 Label(L10n.tr("On-device Storage"), systemImage: "internaldrive")
@@ -756,7 +842,7 @@ private struct AboutSettingsPane: View {
 private func settingLabel(_ title: String, description: String) -> some View {
     VStack(alignment: .leading, spacing: 2) {
         Text(title)
-        Text(description).font(.system(size: 12)).foregroundStyle(.secondary)
+        Text(description).font(.callout).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
     .accessibilityElement(children: .combine)
@@ -765,11 +851,11 @@ private func settingLabel(_ title: String, description: String) -> some View {
 private extension View {
     func settingsFormStyle() -> some View {
         formStyle(.grouped)
+            .toggleStyle(.switch)
+            .pickerStyle(.menu)
             .scrollContentBackground(.hidden)
-            // Form already contributes 20 points of inset. Add 20 to match
-            // the reference's 40-point margins, with no extra top inset.
-            .contentMargins(.horizontal, 20, for: .scrollContent)
-            .contentMargins(.top, 0, for: .scrollContent)
+            // The grouped macOS form includes 20 pt above the first section.
+            .contentMargins(.top, -8, for: .scrollContent)
             .scrollEdgeEffectStyle(.soft, for: .all)
     }
 }

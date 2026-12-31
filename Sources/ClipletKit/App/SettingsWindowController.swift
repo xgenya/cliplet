@@ -1,9 +1,19 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static var shared: SettingsWindowController?
+    private static let defaultSize = NSSize(width: 744, height: 650)
+    private static let frameName = "ClipletSettingsWindow.v4"
+
+    private let searchRequests = PassthroughSubject<Void, Never>()
+
+    // Only the settings window responds to Edit > Search Settings.
+    @objc func findSettings(_ sender: Any?) {
+        searchRequests.send()
+    }
 
     static func show(settings: AppSettings, store: ClipboardStore) {
         if shared == nil { shared = SettingsWindowController(settings: settings, store: store) }
@@ -12,7 +22,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private init(settings: AppSettings, store: ClipboardStore) {
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: NSSize(width: 960, height: 650)),
+            contentRect: NSRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -20,20 +30,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.title = L10n.tr("Settings")
         window.titleVisibility = .visible
-        window.titlebarAppearsTransparent = true
-        window.titlebarSeparatorStyle = .none
         window.toolbarStyle = .unified
         window.isMovableByWindowBackground = true
-        window.contentMinSize = NSSize(width: 760, height: 520)
         window.delegate = self
-        window.contentViewController = NSHostingController(rootView: SettingsView(settings: settings, store: store))
+        let view = SettingsView(settings: settings, store: store, searchRequests: searchRequests)
+        window.contentViewController = NSHostingController(rootView: view)
         // Hosting initially adopts the root view's minimum size; restore the
         // reference proportions after installing the content controller.
-        window.setContentSize(NSSize(width: 960, height: 650))
+        window.contentMinSize = NSSize(width: 700, height: 500)
+        window.setContentSize(Self.defaultSize)
         if !UIPreview.enabled {
-            window.setFrameAutosaveName("ClipboardNativeSettingsWindow.v3")
+            window.setFrameAutosaveName(Self.frameName)
         }
-        if UIPreview.enabled || !window.setFrameUsingName("ClipboardNativeSettingsWindow.v3") {
+        if UIPreview.enabled || !window.setFrameUsingName(Self.frameName) {
             window.center()
         }
     }

@@ -42,8 +42,8 @@
 "Cut" = "Cut";
 "Delete" = "Delete";
 "Delete Entry" = "Delete Entry";
-"Disabled Applications" = "Disabled Applications";
-"Disabled application bundle identifiers" = "Disabled application bundle identifiers";
+"Excluded Applications" = "Excluded Applications";
+"Excluded application bundle identifiers" = "Excluded application bundle identifiers";
 "Double-click to paste" = "Double-click to paste";
 "Earlier" = "Earlier";
 "Edit" = "Edit";
@@ -71,6 +71,7 @@
 "Maximum Entries" = "Maximum Entries";
 "Minimize" = "Minimize";
 "No Clipboard History" = "No Clipboard History";
+"No Excluded Applications" = "No Excluded Applications";
 "No Results" = "No Results";
 "Open Clipboard History" = "Open Clipboard History";
 "Open Link" = "Open Link";
@@ -98,6 +99,8 @@
 "Return to the previous app and paste the selected entry." = "Return to the previous app and paste the selected entry.";
 "Save" = "Save";
 "Save supported clipboard content locally on this Mac." = "Save supported clipboard content locally on this Mac.";
+"Search" = "Search";
+"Search Settings" = "Search Settings";
 "Search Clipboard History" = "Search Clipboard History";
 "Search clipboard history" = "Search clipboard history";
 "Select All" = "Select All";
@@ -119,7 +122,7 @@
 "Your history settings will permanently delete this entry if you unpin it." = "Your history settings will permanently delete this entry if you unpin it.";
 "Unpinned Entries" = "Unpinned Entries";
 "Used %d×" = "Used %d×";
-"Version %@ (%@)" = "Version %@ (%@)";
+"Version" = "Version";
 "Window" = "Window";
 "Yesterday" = "Yesterday";
 "Make Cliplet feel at home on your Mac." = "Make Cliplet feel at home on your Mac.";
