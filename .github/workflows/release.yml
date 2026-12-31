@@ -81,4 +81,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "Cliplet $RELEASE_TAG" \
             --generate-notes --notes "macOS 26+ · Apple Silicon · Ad-hoc signed, without Apple notarization.
 
-          [安装与校验]($docs/README.md#安装) · [Installation and verification]($docs/README.en.md#installation)"
+          [Installation and verification]($docs/README.md#installation) · [安装与校验]($docs/README.zh-CN.md#安装)"
